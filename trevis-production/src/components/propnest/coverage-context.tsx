@@ -2,7 +2,8 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 // Engine modules (brief §3) — consumed without modification.
 import { useCoverageStore } from "@/hooks/useCoverageStore.js";
 import { classifyStudent } from "@/services/statusClassifier.js";
-import { buildAttentionList, countAttentionByProperty, buildFinanceRecords } from "@/services/dashboardAttention.js";
+import { buildAttentionList, countAttentionByProperty, buildFinanceRecords, buildCoverageRow } from "@/services/dashboardAttention.js";
+import type { PartialCycle } from "@/services/dashboardAttention";
 import { isConfigured } from "@/lib/supabase";
 
 /**
@@ -37,6 +38,26 @@ export type AttentionRow = {
   daysRemaining: number | null;
   daysOverdue: number | null;
   outstanding: number;
+  /** Outstanding balance = overdue accrual + partial shortfall (balanceOwed). */
+  balanceDue: number;
+  balanceDays: number;
+  paidUntil: string | null;
+  /** For a covered partial payer: where a full month would reach (paidUntil + shortfall). */
+  monthEnd: string | null;
+  noCoverage: boolean;
+  /** Overdue component (days past coverage × daily rate). */
+  overdueAmount: number;
+  /** Partial component: money short on the current month (rent − paid-into-it). */
+  partialShortDays: number;
+  partialShortAmount: number;
+  cyclePaid: number;
+  /** Open shortfall lines (full-month-grant model); [] under the legacy flag. */
+  cycles: PartialCycle[];
+  lastPaymentDate: string | null;
+  /** Why this row is on the Attention list (absent on Finance records). */
+  attentionReason?: "COVERAGE" | "BALANCE";
+  /** The single manager-facing status (time + money merged): OVERDUE / DUE_TODAY / PARTIAL / EXPIRING_SOON / PAID_UP. */
+  displayStatus: string;
   source: "coverage";
 };
 
@@ -84,10 +105,25 @@ export function usePortfolioAttention() {
     // Engine rows are untyped (.js) — treat as any[] at this single boundary.
     const list = (students ?? []) as unknown[] as Array<Record<string, unknown>>;
     const rows = buildAttentionList(list) as AttentionRow[];
-    rows.sort((a, b) => b.outstanding - a.outstanding);
+    // Biggest balance first (the collect-this number); lateness breaks ties.
+    rows.sort((a, b) => b.balanceDue - a.balanceDue || b.outstanding - a.outstanding);
 
     const byProperty = countAttentionByProperty(rows) as Record<string, number>;
     const totalOutstanding = rows.reduce((a, r) => a + r.outstanding, 0);
+    // Outstanding spans the WHOLE portfolio and PARTITIONS cleanly so the numbers
+    // reconcile: every owing tenant is either OVERDUE (coverage lapsed) or a
+    // covered partial. Money and counts both add up — Outstanding = overdue +
+    // partial, and owing = overdueCount + partialCount (no overlap, no double count).
+    const financeRows = buildFinanceRecords(list) as AttentionRow[];
+    const owingRows = financeRows.filter((r) => r.balanceDue > 0);
+    const overdueOwing = owingRows.filter((r) => r.displayStatus === "OVERDUE");
+    const partialOwing = owingRows.filter((r) => r.displayStatus !== "OVERDUE");
+    const overdueTotal = Math.round(overdueOwing.reduce((a, r) => a + r.balanceDue, 0) * 100) / 100;
+    const partialTotal = Math.round(partialOwing.reduce((a, r) => a + r.balanceDue, 0) * 100) / 100;
+    const totalBalanceDue = Math.round((overdueTotal + partialTotal) * 100) / 100;
+    const owingCount = owingRows.length;
+    const overdueCount = overdueOwing.length;
+    const partialCount = partialOwing.length;
 
     const statusCounts: Record<CoverageStatus, number> & { total: number } = {
       CURRENT: 0, EXPIRING_SOON: 0, DUE_TODAY: 0, OVERDUE: 0, EXCLUDED: 0, total: 0,
@@ -105,11 +141,44 @@ export function usePortfolioAttention() {
       byProperty,
       count: rows.length,
       totalOutstanding,
+      totalBalanceDue,
+      owingCount,
+      overdueTotal,
+      partialTotal,
+      overdueCount,
+      partialCount,
       statusCounts,
       ready: Array.isArray(students),
       loading,
     };
   }, [students, loading]);
+}
+
+/**
+ * ONE tenant's coverage row (status, outstanding, balanceDue, paidUntil) from the
+ * shared store — for the profile drawer and the record-payment sheet, so the
+ * balance they show is byte-identical to the Attention/Finance lists.
+ */
+export function useTenantCoverageRow(id: string | null | undefined): AttentionRow | null {
+  const { students } = useCoverageStoreCtx();
+  return useMemo(() => {
+    if (!id || !Array.isArray(students)) return null;
+    const s = (students as Array<Record<string, unknown>>).find((x) => x.id === id);
+    return s ? (buildCoverageRow(s) as AttentionRow | null) : null;
+  }, [id, students]);
+}
+
+/**
+ * The RAW coverage record for one tenant (coverage_start/end, daily_rate,
+ * rooms.rent_per_bed, payments[]) — what the settlement helpers need to preview
+ * outcomes. Distinct from useTenantCoverageRow, which returns the derived row.
+ */
+export function useRawCoverageStudent(id: string | null | undefined): Record<string, unknown> | null {
+  const { students } = useCoverageStoreCtx();
+  return useMemo(() => {
+    if (!id || !Array.isArray(students)) return null;
+    return (students as Array<Record<string, unknown>>).find((x) => x.id === id) ?? null;
+  }, [id, students]);
 }
 
 /**

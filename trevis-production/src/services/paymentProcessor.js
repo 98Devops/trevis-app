@@ -66,8 +66,20 @@ import { parseLocalDate } from './dateUtil.js';
  *   { coverage_end: '2026-06-25', monthly_rent: 110, status: 'ACTIVE' }
  * );
  * // Returns: { coverageStart: 2026-06-26, coverageEnd: 2026-07-25, isEarlyPayment: true, prepaidDaysPreserved: 10, ... }
+ *
+ * @param {'auto'|'continue'|'fresh'} [applyMode='auto'] - Coverage anchoring override
+ *   for the settlement feature. Does NOT change any coverage MATH (daily rate,
+ *   coverage days) — only WHICH day the new slice starts on:
+ *     'auto'     — default, unchanged behaviour: continue from coverage_end when
+ *                  the payment lands within coverage, else fresh from payment_date.
+ *     'continue' — force-continue from coverage_end even for a lapsed tenant
+ *                  (settle: the payment first covers the unpaid gap, then extends).
+ *     'fresh'    — force a fresh chain from payment_date even within coverage
+ *                  (record a clean new month; a prior gap is not billed here).
+ *   Every existing caller passes 2 args → 'auto' → identical results. Stored per
+ *   payment (payments.apply_mode) so the deterministic rebuild reproduces it.
  */
-export function processPayment(payment, student) {
+export function processPayment(payment, student, applyMode = 'auto') {
   const { amount, payment_date } = payment;
   const { coverage_end, billing_anchor_date, monthly_rent, status } = student;
 
@@ -96,29 +108,48 @@ export function processPayment(payment, student) {
   // built in local time (same rule as the rest of the engine).
   const paymentDate = parseLocalDate(payment_date);
   const existingCoverageEnd = coverage_end ? parseLocalDate(coverage_end) : null;
+  // Check-in is the settlement anchor for a NEVER-PAID tenant: 'continue' bills
+  // their stay from move-in, not from the payment date. Only consulted for a
+  // forced 'continue' with no existing coverage — 'auto' never uses it, so
+  // normal payments are unaffected.
+  const checkInDate = student.check_in_date ? parseLocalDate(student.check_in_date) : null;
 
   let coverageStartDate;
   let isEarlyPayment = false;
   let prepaidDaysPreserved = 0;
 
-  if (existingCoverageEnd && paymentDate <= existingCoverageEnd) {
-    // ✅ EARLY PAYMENT DETECTED
-    // Student is paying before their coverage ends - extend from existing coverage
-    // NEVER reset coverage from payment_date - this would lose prepaid days
-    
+  // The anchor decision. 'auto' preserves the original rule exactly; the two
+  // overrides let the settlement flow force a continuous chain (settle from the
+  // last covered day / move-in) or a fresh chain — a policy choice, never a
+  // change to the coverage MATH.
+  const withinCoverage = !!existingCoverageEnd && paymentDate <= existingCoverageEnd;
+  const canContinue = !!existingCoverageEnd || (applyMode === 'continue' && !!checkInDate);
+  const continueChain =
+    applyMode === 'continue' ? canContinue
+    : applyMode === 'fresh' ? false
+    : withinCoverage; // 'auto'
+
+  if (continueChain && existingCoverageEnd) {
+    // Continue from existing coverage — extend the chain, never lose prepaid days.
+    // For an EARLY payment this preserves prepaid days; for a forced 'continue' on
+    // a lapsed tenant it back-fills the unpaid gap before extending forward.
     coverageStartDate = new Date(existingCoverageEnd);
-    coverageStartDate.setDate(coverageStartDate.getDate() + 1); // Start day after existing coverage ends
-    isEarlyPayment = true;
-    
-    // Calculate prepaid days being preserved
-    const timeDiff = existingCoverageEnd.getTime() - paymentDate.getTime();
-    prepaidDaysPreserved = Math.ceil(timeDiff / (1000 * 60 * 60 * 24));
-    
+    coverageStartDate.setDate(coverageStartDate.getDate() + 1);
+    // "Early" (prepaid preserved) only when the payment truly landed within
+    // coverage; a forced continue on a lapsed tenant is a settlement, not early.
+    isEarlyPayment = withinCoverage;
+    if (withinCoverage) {
+      const timeDiff = existingCoverageEnd.getTime() - paymentDate.getTime();
+      prepaidDaysPreserved = Math.ceil(timeDiff / (1000 * 60 * 60 * 24));
+    }
+  } else if (continueChain && checkInDate) {
+    // Settle a never-paid tenant from their move-in date: the payment covers
+    // their stay starting at check-in, so it clears the oldest arrears first.
+    coverageStartDate = new Date(checkInDate);
+    isEarlyPayment = false;
   } else {
-    // ✅ NORMAL PAYMENT
-    // No existing coverage OR payment is after coverage expired
-    // Coverage starts from payment date
-    
+    // Fresh chain from the payment date (no existing coverage, a real gap, or a
+    // forced 'fresh'). A prior gap is not billed on this slice.
     coverageStartDate = paymentDate;
     isEarlyPayment = false;
     prepaidDaysPreserved = 0;

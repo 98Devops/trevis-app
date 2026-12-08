@@ -1,21 +1,13 @@
-import { createClient } from '@supabase/supabase-js';
+// DEMO BUILD — this file is the one place the demo differs from production's
+// data access. Production creates a real database client here; the demo hands
+// the app a stand-in that reads a built-in, anonymised snapshot held in the
+// browser's memory (see src/demo/). No server, no keys, nothing to pause.
+//
+// Every service imports `supabase` and `isConfigured` from here, so the rest of
+// the app — including the whole billing engine — is the same code as production.
+import snapshot from '../demo/snapshot.json';
+import { createDemoClient } from '../demo/client.js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+export const isConfigured = true;
 
-export const isConfigured = !!(supabaseUrl && supabaseAnonKey);
-
-export const supabase = isConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        // PKCE returns the OAuth result as a ?code= query param instead of a
-        // #hash fragment. The new shell uses hash-based navigation, which can
-        // clobber a #access_token fragment before the client reads it — PKCE
-        // avoids that entirely. detectSessionInUrl exchanges the code on load.
-        flowType: 'pkce',
-        detectSessionInUrl: true,
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    })
-  : null;
+export const supabase = createDemoClient(snapshot);

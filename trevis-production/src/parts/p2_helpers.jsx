@@ -1,3 +1,4 @@
+import { toPayHistory, paidInMonth } from "../services/incomeLedger.js";
 /* ═══════════════════════════════════════════════════════════
    DESIGN TOKENS — deep slate + amber/gold accent
    PRESERVED FROM MVP — do not change these values
@@ -13,10 +14,10 @@ export const T = {
   purple:"#A78BFA", purpleDim:"#A78BFA22",
   rose:"#FB7185", roseDim:"#FB718522",
   prop: {
-    "King Fisher": { accent:"#22D3EE", dim:"#22D3EE18" },
-    "The Chase":   { accent:"#A78BFA", dim:"#A78BFA18" },
-    "Madden":      { accent:"#F59E0B", dim:"#F59E0B18" },
-    "NEW HOUSE":   { accent:"#FB7185", dim:"#FB718518" },
+    "Maple Court":  { accent:"#2F7DE9", dim:"#2F7DE918" },
+    "Oakwood House": { accent:"#7C5CF0", dim:"#7C5CF018" },
+    "Birchgate":    { accent:"#BF3FD0", dim:"#BF3FD018" },
+    "Cedar Lodge":  { accent:"#0E9A8A", dim:"#0E9A8A18" },
   }
 };
 export const font = "'Sora','IBM Plex Mono',sans-serif";
@@ -240,6 +241,26 @@ export function buildProps(rawProperties) {
     let collected = 0, expected = 0, studentCount = 0, totalBeds = 0;
     const overdue = [];
 
+    // Money received is a fact about PAYMENTS, not about who holds a bed today.
+    // Tenants who have left (VACATED, or in a room that was since removed) drop
+    // out of occupancy / expected / arrears, but everything they paid stays in
+    // the figures — otherwise a month's "received" shrinks every time someone
+    // moves out and the books stop matching the accountant's.
+    const formerTenants = [];
+    let collectedFormer = 0;
+    const keepAsFormer = (s, r) => {
+      const payHistory = toPayHistory(s.payments);
+      const paid = paidInMonth(payHistory, currentMonth);
+      collectedFormer += paid;
+      formerTenants.push({
+        id: s.id, name: s.full_name, room: r.room_number, roomRent: Number(r.rent_per_bed),
+        paid, balance: 0, status: 'VACATED', dbStatus: s.status || null,
+        date: s.check_in_date || "—", checkOut: s.check_out_date || null,
+        notes: s.notes, phone: s.phone || null, idNumber: s.national_id || null,
+        payHistory
+      });
+    };
+
     // Sort rooms numerically
     const sortedRooms = [...(prop.rooms || [])].sort((a, b) => roomNum(a.room_number) - roomNum(b.room_number));
 
@@ -248,6 +269,8 @@ export function buildProps(rawProperties) {
       // Include all non-vacant/non-vacated students (UNASSIGNED records will be cleaned from DB)
       // DB recalculate function may set status to PAID/PARTIAL/OVERDUE,
       // so we cannot filter by status === 'ACTIVE' only
+      (r.students || []).filter(s => s.status === 'VACATED').forEach(s => keepAsFormer(s, r));
+
       const students = (r.students || [])
         .filter(s => s.status !== 'VACANT' && s.status !== 'VACATED')
         .filter(s => !s.full_name || !s.full_name.includes('UNASSIGNED')) // Extra safety filter
@@ -284,14 +307,17 @@ export function buildProps(rawProperties) {
             overdue.push({ ...s, name: s.full_name, room: r.room_number, roomRent: rent, paid, balance, status });
           }
 
-          // Build payment history from payments records
-          const payHistory = (s.payments || []).map(p => ({
-            id: p.id, amount: Number(p.amount), date: p.payment_date,
-            method: p.payment_method, receipt: p.receipt_number, notes: p.notes
-          }));
+          // Build payment history from payments records. coverStart/coverEnd/
+          // coverDays = the engine-stamped period each payment bought (written by
+          // rebuildStudentCoverage) — the trace behind partial-balance tracking.
+          const payHistory = toPayHistory(s.payments);
 
           return {
             id: s.id, name: s.full_name, paid, balance, status,
+            // dbStatus = the persisted lifecycle status (ACTIVE/VACATED) — NOT
+            // the legacy month-derived `status` above. UI badges must use this;
+            // the legacy status leaked "partial"/"paid" pills into the drawer.
+            dbStatus: s.status || null,
             date: s.check_in_date || "—", notes: s.notes, dataFlags: s.data_flags,
             phone: s.phone || null, idNumber: s.national_id || null,
             payHistory
@@ -307,8 +333,19 @@ export function buildProps(rawProperties) {
       return { id: r.id, no: r.room_number, beds: r.bed_capacity, rent: Number(r.rent_per_bed), students, notes: r.notes };
     });
 
+    // Rooms that were removed stay in the database (archived) so the rent paid
+    // in them keeps its property. They add no beds and are never listed.
+    (prop.inactive_rooms || []).forEach(r => (r.students || []).forEach(s => keepAsFormer(s, r)));
+
     const vacantBeds = Math.max(0, totalBeds - studentCount);
-    return { id: prop.id, name: prop.name, location: prop.location || 'Riverside', color: ac.accent, rooms, collected, expected, students: studentCount, overdue, totalBeds, vacantBeds };
+    // The rate compares like with like: what CURRENT tenants paid against what
+    // CURRENT tenants owe. `collected` itself is all money received this month.
+    const collectionRate = expected > 0 ? Math.round((collected / expected) * 100) : 0;
+    return {
+      id: prop.id, name: prop.name, location: prop.location || 'Riverside', color: ac.accent, rooms,
+      collected: collected + collectedFormer, collectedFormer, collectionRate,
+      expected, students: studentCount, overdue, totalBeds, vacantBeds, formerTenants
+    };
   });
 }
 

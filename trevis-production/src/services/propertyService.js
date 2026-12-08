@@ -1,37 +1,59 @@
 import { supabase, isConfigured } from '../lib/supabase';
 
+/** Columns every money figure needs from a payment row. */
+const PAYMENT_COLUMNS = 'id, amount, payment_date, payment_method, receipt_number, month_year, notes, coverage_start_date, coverage_end_date, days_covered';
+
+/**
+ * Load the whole portfolio.
+ *
+ * Returns three things, because money received must outlive the bed it was
+ * paid for:
+ *  - `data[].rooms`           rooms in use (what every screen lists)
+ *  - `data[].inactive_rooms`  rooms that were removed — never listed, kept only
+ *                             so the rent paid in them still counts for the property
+ *  - `unallocated`            former tenants whose room row no longer exists
+ *                             (deleted before rooms were archived), with their payments
+ *
+ * @returns {Promise<{ data: Array, error: object|null, unallocated: Array }>}
+ */
 export async function getProperties() {
-  if (!isConfigured) return { data: [], error: null };
-  
-  // Get current month as YYYY-MM-01 for obligation lookup
-  const now = new Date();
-  const monthStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
-  
-  const { data, error } = await supabase
-    .from('properties')
-    .select(`
-      *,
-      rooms(
+  if (!isConfigured) return { data: [], error: null, unallocated: [] };
+
+  const [portfolio, roomless] = await Promise.all([
+    supabase
+      .from('properties')
+      .select(`
         *,
-        students(
-          id, full_name, phone, national_id, status, check_in_date, check_out_date, notes, data_flags, payment_plan,
-          monthly_obligations(amount_due, amount_paid, status, month),
-          payments(id, amount, payment_date, payment_method, receipt_number, month_year, notes)
+        rooms(
+          *,
+          students(
+            id, full_name, phone, national_id, status, check_in_date, check_out_date, notes, data_flags, payment_plan,
+            monthly_obligations(amount_due, amount_paid, status, month),
+            payments(${PAYMENT_COLUMNS})
+          )
         )
-      )
-    `)
-    .order('name');
-  
-  // Filter out inactive rooms in the application layer (until schema migration is run)
+      `)
+      .order('name'),
+    supabase
+      .from('students')
+      .select(`id, full_name, status, check_in_date, check_out_date, payments(${PAYMENT_COLUMNS})`)
+      .is('room_id', null),
+  ]);
+
+  const { data } = portfolio;
+  // A failed read of the room-less tenants would silently under-count money
+  // received, so it is an error like any other (the caller retries, then shows it).
+  const error = portfolio.error || roomless.error || null;
+
   if (data) {
     data.forEach(property => {
-      if (property.rooms) {
-        property.rooms = property.rooms.filter(room => room.is_active !== false);
-      }
+      const rooms = property.rooms || [];
+      property.rooms = rooms.filter(room => room.is_active !== false);
+      property.inactive_rooms = rooms.filter(room => room.is_active === false);
     });
   }
-  
-  return { data: data || [], error };
+
+  return { data: data || [], error, unallocated: roomless.data || [] };
 }
 
 export async function getPropertyById(id) {
@@ -95,6 +117,22 @@ export async function addRoom(propertyId, roomNumber, bedCapacity, rentPerBed, n
     .insert({ property_id: propertyId, room_number: roomNumber, bed_capacity: bedCapacity, rent_per_bed: rentPerBed, notes })
     .select()
     .single();
+
+  // 23505 = the room number already exists in this property. If that room was
+  // removed (archived by removeRoom), bring it back with the new details rather
+  // than refusing — its former tenants' payments stay attached to it.
+  if (error && error.code === '23505') {
+    const revived = await supabase
+      .from('rooms')
+      .update({ is_active: true, bed_capacity: bedCapacity, rent_per_bed: rentPerBed, notes })
+      .eq('property_id', propertyId)
+      .eq('room_number', roomNumber)
+      .eq('is_active', false)
+      .select()
+      .single();
+    if (!revived.error && revived.data) return { data: revived.data, error: null };
+  }
+
   return { data, error };
 }
 
@@ -225,41 +263,42 @@ export async function removeBed(roomId) {
   return { data, error, bedCapacity: next };
 }
 
-export async function deleteRoom(roomId) {
+/**
+ * Remove a room from the portfolio.
+ *
+ * Refuses while anyone still occupies it. A room that former tenants paid rent
+ * in is ARCHIVED (is_active = false), never deleted: deleting it would detach
+ * those tenants from the property (students.room_id is ON DELETE SET NULL) and
+ * erase their transfer history (ON DELETE CASCADE), so their payments would
+ * drop out of the property's figures. Only a room nobody ever lived in is
+ * actually deleted.
+ *
+ * @param {string} roomId
+ * @returns {Promise<{ data: object|null, error: object|null, archived?: boolean }>}
+ */
+export async function removeRoom(roomId) {
   if (!isConfigured) return { data: null, error: { message: 'Not configured' } };
-  const { data, error } = await supabase
-    .from('rooms')
-    .delete()
-    .eq('id', roomId);
-  return { data, error };
-}
 
-export async function removeRoom(roomId, userId) {
-  if (!isConfigured) return { data: null, error: { message: 'Not configured' } };
-  
-  // Check for active students
   const { data: students, error: studentsError } = await supabase
     .from('students')
-    .select('id')
-    .eq('room_id', roomId)
-    .eq('status', 'ACTIVE');
-  
+    .select('id, status')
+    .eq('room_id', roomId);
+
   if (studentsError) return { data: null, error: studentsError };
-  
-  if (students && students.length > 0) {
-    return { 
-      data: null, 
-      error: { message: `Cannot remove room — ${students.length} active student${students.length > 1 ? 's' : ''} assigned. Remove or relocate students first.` }
+
+  // Anyone not VACATED is physically occupying a bed (matches removeBed).
+  const occupying = (students || []).filter(s => s.status !== 'VACATED').length;
+  if (occupying > 0) {
+    return {
+      data: null,
+      error: { message: `Cannot remove room — ${occupying} active student${occupying > 1 ? 's' : ''} assigned. Remove or relocate students first.` }
     };
   }
-  
-  // Hard delete: remove from database
-  const { data, error } = await supabase
-    .from('rooms')
-    .delete()
-    .eq('id', roomId)
-    .select()
-    .single();
-  
-  return { data, error };
+
+  const archived = (students || []).length > 0;
+  const { data, error } = archived
+    ? await supabase.from('rooms').update({ is_active: false }).eq('id', roomId).select().single()
+    : await supabase.from('rooms').delete().eq('id', roomId).select().single();
+
+  return { data, error, archived };
 }

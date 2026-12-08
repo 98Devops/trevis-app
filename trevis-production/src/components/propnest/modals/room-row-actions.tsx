@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { MoreVerticalIcon, PencilIcon, Trash2Icon, Loader2Icon, BedSingleIcon, BedDoubleIcon } from "lucide-react";
 import { useLabels } from "@/lib/vertical-labels";
 // Engine modules (brief §3) — consumed without modification.
-import { useData, useAuth } from "@/parts/p1_imports_context.jsx";
+import { useData } from "@/parts/p1_imports_context.jsx";
 import { usePortfolioCoverage } from "../coverage-context";
 import { updateRoom, removeRoom, addBed, removeBed } from "@/services/propertyService.js";
 
@@ -195,7 +195,6 @@ function RoomRemoveDialog({
 }: { open: boolean; onOpenChange: (o: boolean) => void; room: RoomLite }) {
   const labels = useLabels();
   const refreshAll = useRefreshAll();
-  const { user } = useAuth() as unknown as { user?: { id?: string } | null };
   const [removing, setRemoving] = useState(false);
 
   const blocked = room.activeCount > 0;
@@ -203,12 +202,16 @@ function RoomRemoveDialog({
   const handleRemove = async () => {
     setRemoving(true);
     try {
-      const { error } = (await removeRoom(room.id, user?.id ?? null)) as {
-        error: { message: string } | null;
+      const { error, archived } = (await removeRoom(room.id)) as {
+        error: { message: string } | null; archived?: boolean;
       };
       if (error) throw new Error(error.message);
       refreshAll();
-      toast.success(`${labels.unit} removed`, { description: `${room.no} was deleted.` });
+      toast.success(`${labels.unit} removed`, {
+        description: archived
+          ? `${room.no} was removed. Payments from its former ${labels.occupantPlural.toLowerCase()} are kept in the figures.`
+          : `${room.no} was deleted.`,
+      });
       onOpenChange(false);
     } catch (err) {
       toast.error(`Couldn't remove ${labels.unit.toLowerCase()}`, {
@@ -232,7 +235,10 @@ function RoomRemoveDialog({
                 Move or vacate them first — the {labels.unit.toLowerCase()} can't be removed while occupied.
               </>
             ) : (
-              <>This permanently deletes the {labels.unit.toLowerCase()}. This can't be undone.</>
+              <>
+                This removes the {labels.unit.toLowerCase()} from the property. Payments already
+                received from its former {labels.occupantPlural.toLowerCase()} stay in the monthly figures.
+              </>
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>

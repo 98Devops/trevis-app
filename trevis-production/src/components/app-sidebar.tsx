@@ -1,28 +1,71 @@
 "use client";
 
-import { useMemo } from "react";
-import { cn } from "@/lib/utils";
-import { HomeIcon } from "lucide-react";
+import { useMemo, type CSSProperties } from "react";
+import { ArrowUpRightIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { footerNavLinks, navGroups } from "@/components/app-shared";
+import { navGroups } from "@/components/app-shared";
 import { NavGroup } from "@/components/nav-group";
 import { useNav } from "@/lib/propnest-nav";
 import { BRAND_NAME } from "@/lib/brand";
+import { usePortfolioAttention } from "@/components/propnest/coverage-context";
+import { Meter } from "@/components/glass/parts";
+
+/** The brand mark: a roofline drawn in one hairline, with a lit window. */
+function BrandMark() {
+  return (
+    <span
+      aria-hidden
+      className="glass-card flex size-9 shrink-0 items-center justify-center !rounded-[0.8rem]"
+    >
+      <svg viewBox="0 0 24 24" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3.5 11.2 12 4l8.5 7.2" />
+        <path d="M5.75 9.6V19.5h12.5V9.6" />
+        <circle cx="12" cy="14.25" r="1.6" fill="var(--glow-ink)" stroke="none" />
+      </svg>
+    </span>
+  );
+}
+
+/** What needs doing today, pinned to the foot of the rail. */
+function FollowUpNote() {
+  const { count, statusCounts, loading } = usePortfolioAttention();
+  if (loading && statusCounts.total === 0) return null;
+  const covered = statusCounts.CURRENT + statusCounts.EXPIRING_SOON;
+  const share = statusCounts.total > 0 ? Math.round((covered / statusCounts.total) * 100) : 0;
+  return (
+    <div
+      className="glass-card mx-1 p-4 group-data-[collapsible=icon]:hidden"
+      // Lit from its top corner in the accent, like a card under a lamp.
+      style={{ "--lit": 1.3, "--mx": "100%", "--my": "0%", "--wash": "7%" } as CSSProperties}
+    >
+      <p className="text-[15px] leading-snug text-foreground">
+        {count === 0 ? "No one to follow up today" : `${count} tenant${count === 1 ? "" : "s"} to follow up`}
+      </p>
+      <p className="mt-1 text-xs font-light text-muted-foreground">
+        {share}% of tenants are paid ahead
+      </p>
+      <Meter className="mt-3" value={share} label="Tenants paid ahead" />
+      <a
+        href="#finance"
+        className="mt-4 flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-xs text-primary-foreground outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        Open Finance
+        <ArrowUpRightIcon className="size-3.5" />
+      </a>
+    </div>
+  );
+}
 
 export function AppSidebar() {
   const { screen } = useNav();
 
-  // Re-derive nav groups with the currently active item marked. NavGroup reads
-  // `isActive` to render the highlight; sidebar items remain plain anchors so
-  // the shell's hashchange listener can pick up the click and switch screens.
+  // Sidebar items stay plain anchors so the shell's hashchange listener picks
+  // up the click and switches screens.
   const groups = useMemo(
     () =>
       navGroups.map((g) => ({
@@ -33,51 +76,28 @@ export function AppSidebar() {
   );
 
   return (
-    <Sidebar
-      className={cn(
-        "*:data-[slot=sidebar-inner]:bg-background",
-        "**:data-[slot=sidebar-menu-button]:[&>span]:text-foreground/75",
-      )}
-      collapsible="icon"
-      variant="sidebar"
-    >
-      <SidebarHeader className="h-14 justify-center border-b px-2">
-        <SidebarMenuButton asChild>
-          <a href="#dashboard">
-            <HomeIcon className="text-primary" />
-            <span className="font-semibold text-foreground!">{BRAND_NAME}</span>
-          </a>
-        </SidebarMenuButton>
+    <Sidebar className="p-3 pr-1.5" collapsible="icon" variant="floating">
+      <SidebarHeader className="px-4 pb-1 pt-5 group-data-[collapsible=icon]:px-[5px]">
+        <a
+          href="#dashboard"
+          className="flex items-center gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          <BrandMark />
+          <span className="text-[1.3rem] font-medium tracking-[-0.03em] text-foreground group-data-[collapsible=icon]:hidden">
+            {BRAND_NAME}
+          </span>
+        </a>
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="scroll-glass gap-0 px-2 pt-2 group-data-[collapsible=icon]:px-0">
         {groups.map((group, index) => (
           <NavGroup key={`sidebar-group-${index}`} {...group} />
         ))}
       </SidebarContent>
-      <SidebarFooter className="gap-0 p-0">
-        {footerNavLinks.length > 0 && (
-          <SidebarMenu className="border-t p-2">
-            {footerNavLinks.map((item) => (
-              <SidebarMenuItem key={item.title}>
-                <SidebarMenuButton
-                  asChild
-                  className="text-muted-foreground"
-                  size="sm"
-                >
-                  <a href={item.path}>
-                    {item.icon}
-                    <span>{item.title}</span>
-                  </a>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-        )}
-        <div className="px-4 pt-4 pb-2 transition-opacity group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:opacity-0">
-          <p className="text-nowrap text-[9px] text-muted-foreground">
-            © {new Date().getFullYear()} {BRAND_NAME}
-          </p>
-        </div>
+      <SidebarFooter className="gap-3 p-3">
+        <FollowUpNote />
+        <p className="px-2 text-[11px] font-light text-muted-foreground group-data-[collapsible=icon]:hidden">
+          © {new Date().getFullYear()} {BRAND_NAME}
+        </p>
       </SidebarFooter>
     </Sidebar>
   );

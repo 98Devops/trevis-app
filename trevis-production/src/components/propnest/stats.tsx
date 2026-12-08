@@ -6,9 +6,10 @@ import { DeltaPill } from "./delta-pill";
 
 export function PropNestStats() {
   const { totals } = usePortfolio();
-  // Coverage-derived attention + outstanding (matches Finance/Tenants and Trevis's
-  // arrears), not the month-based expected−collected figure.
-  const { count: attentionCount, totalOutstanding } = usePortfolioAttention();
+  // Coverage-derived attention + balances (matches Finance/Tenants and Trevis's
+  // arrears), not the month-based expected−collected figure. totalBalanceDue =
+  // partial-payment balances + stacked overdue months (balanceOwed, engine-derived).
+  const { totalBalanceDue, owingCount } = usePortfolioAttention();
 
   return (
     <>
@@ -21,7 +22,11 @@ export function PropNestStats() {
             {totals.collectionRate}%
           </DeltaPill>
         }
-        caption={`${money(totals.collected)} of ${money(totals.expected)} expected`}
+        caption={
+          totals.collectedFormer > 0
+            ? `of ${money(totals.expected)} expected · incl. ${money(totals.collectedFormer)} from former tenants`
+            : `${money(totals.collected)} of ${money(totals.expected)} expected`
+        }
         progress={totals.collectionRate}
       />
       <StatCard
@@ -31,13 +36,15 @@ export function PropNestStats() {
       />
       <StatCard
         label="Outstanding"
-        value={money(totalOutstanding)}
-        delta={attentionCount > 0 ? (
-          <DeltaPill tone="negative">{attentionCount}</DeltaPill>
+        value={money(totalBalanceDue)}
+        delta={owingCount > 0 ? (
+          <DeltaPill tone="negative">{owingCount}</DeltaPill>
         ) : (
           <DeltaPill tone="positive">0</DeltaPill>
         )}
-        caption={attentionCount === 0 ? "Nothing needs attention" : `${attentionCount} tenant${attentionCount === 1 ? "" : "s"} need attention`}
+        caption={owingCount === 0
+          ? "Everyone paid up"
+          : `${owingCount} tenant${owingCount === 1 ? "" : "s"} owing`}
       />
       <StatCard
         label="Occupancy"

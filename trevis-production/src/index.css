@@ -1,103 +1,221 @@
 @import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
 
 @custom-variant dark (&:is(.dark *));
 
+/* ────────────────────────────────────────────────────────────────────────────
+   Glass theme
+
+   The whole look lives in this file plus src/components/glass/. Screens keep
+   their production markup: they pick the theme up through the tokens below and
+   the "theme layer" rules at the bottom, so a screen synced from production
+   needs no restyling.
+
+   One accent at a time (--glow): active states, the chart line, progress
+   fills. It is derived from a single colour, --tone, so the accent can follow
+   the house in view, and a card can carry a tone of its own (a status, a
+   house). Everything else is ink at different strengths over glass.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+/* Registered so they can be animated: the accent cross-fades when the house in
+   view changes, and a card's light comes up smoothly under the pointer. */
+@property --tone {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #00a9bd;
+}
+@property --lit {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --wash {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
 :root {
-  --radius: 0.625rem;
+  --radius: 0.875rem;
 
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  /* Bright room, white-tinted glass, crisp ink. */
+  --background: #ece5db;
+  --foreground: #14181f;
+  --card: rgb(255 255 255 / 0.62);
+  --card-foreground: #14181f;
+  --popover: rgb(252 249 245 / 0.86);
+  --popover-foreground: #14181f;
 
-  --primary: oklch(0.546 0.215 262.881);          /* blue-600 */
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0.005 260);
-  --secondary-foreground: oklch(0.205 0.02 260);
-  --muted: oklch(0.97 0.005 260);
-  --muted-foreground: oklch(0.5 0.02 260);
-  --accent: oklch(0.96 0.02 280);
-  --accent-foreground: oklch(0.3 0.12 270);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
+  --primary: #14181f;
+  --primary-foreground: #ffffff;
+  --secondary: rgb(20 24 31 / 0.07);
+  --secondary-foreground: #14181f;
+  --muted: rgb(20 24 31 / 0.07);
+  --muted-foreground: rgb(20 24 31 / 0.74);
+  --accent: rgb(20 24 31 / 0.07);
+  --accent-foreground: #14181f;
+  --destructive: oklch(0.55 0.21 25);
+  --destructive-foreground: #ffffff;
 
-  --border: oklch(0.92 0.01 260);
-  --input: oklch(0.92 0.01 260);
-  --ring: oklch(0.624 0.214 259.815);             /* blue-500 */
+  --border: rgb(20 24 31 / 0.11);
+  --input: rgb(20 24 31 / 0.16);
 
-  /* PropNest brand stops — drive .bg-brand-gradient + .text-brand-gradient */
-  --brand-blue: oklch(0.624 0.214 259.815);       /* blue-500 */
-  --brand-blue-strong: oklch(0.546 0.215 262.881);/* blue-600 */
-  --brand-purple: oklch(0.626 0.281 303.111);     /* purple-500 */
-  --brand-purple-strong: oklch(0.554 0.272 304);  /* purple-600 */
+  /* The accent's source colour. Everything accent-like is derived from it in
+     the block after the two themes. */
+  --tone: #00a9bd;
 
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
+  /* Glass material. The light theme frosts harder than the dark one: text has
+     to stay crisp over a bright, busy room. */
+  --glass-sheet: rgb(255 253 250 / 0.64);
+  --glass-card: rgb(255 255 255 / 0.6);
+  --glass-card-hover: rgb(255 255 255 / 0.8);
+  /* The second sheet of glass showing under a card's bottom edge. */
+  --glass-plate: rgb(255 255 255 / 0.55);
+  --glass-solid: rgb(252 249 245 / 0.88);
+  --glass-edge-hi: rgb(255 255 255 / 0.95);
+  --glass-edge-lo: rgb(255 255 255 / 0.3);
+  --glass-inner: rgb(255 255 255 / 0.35);
+  /* Shadows take the room's warm light, not black. */
+  --glass-shadow: rgb(122 84 44 / 0.16);
+  --glass-shadow-near: rgb(122 84 44 / 0.1);
 
-  --sidebar: oklch(0.985 0.005 260);
-  --sidebar-foreground: oklch(0.2 0.02 260);
-  --sidebar-primary: oklch(0.546 0.215 262.881);  /* blue-600 */
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.95 0.02 270);
-  --sidebar-accent-foreground: oklch(0.3 0.12 270);
-  --sidebar-border: oklch(0.92 0.01 260);
-  --sidebar-ring: oklch(0.624 0.214 259.815);
+  /* How the room photo is treated behind the glass. */
+  --room-filter: brightness(1.04) saturate(1.05);
+  --room-veil: linear-gradient(180deg, rgb(255 250 244 / 0.3), rgb(255 250 244 / 0.48));
+
+  --hairline: rgb(20 24 31 / 0.16);
+  --fw-body: 400;
+  /* "Light" text is a touch heavier on bright glass than on dark. */
+  --font-weight-light: 360;
+
+  /* "This one is chosen": a solid pane among see-through ones. */
+  --chip-active: rgb(255 255 255 / 0.92);
+  --chip-active-shadow: 0 8px 20px -10px rgb(122 84 44 / 0.4), inset 0 0 0 1px rgb(255 255 255 / 0.95);
+
+  /* Status inks (only ever a dot, a hairline or a count) */
+  --status-current: #0f8a5f;
+  --status-expiring: #b7791f;
+  --status-today: #c2570c;
+  --status-overdue: #c0344b;
+
+  --chart-2: #0f8a5f;
+  --chart-3: #b7791f;
+  --chart-4: #6d5bd0;
+  --chart-5: #c0344b;
+
+  --sidebar: transparent;
+  --sidebar-foreground: #14181f;
+  --sidebar-primary: #14181f;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgb(20 24 31 / 0.06);
+  --sidebar-accent-foreground: #14181f;
+  --sidebar-border: rgb(20 24 31 / 0.1);
 }
 
 .dark {
-  --background: oklch(0.16 0.015 265);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.21 0.02 265);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.21 0.02 265);
-  --popover-foreground: oklch(0.985 0 0);
+  /* Dim room, blue-black glass, glowing accent. */
+  --background: #080c13;
+  --foreground: #ffffff;
+  --card: rgb(255 255 255 / 0.04);
+  --card-foreground: #ffffff;
+  --popover: rgb(13 18 28 / 0.8);
+  --popover-foreground: #ffffff;
 
-  --primary: oklch(0.7 0.18 263);
-  --primary-foreground: oklch(0.16 0.02 265);
-  --secondary: oklch(0.27 0.02 265);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.27 0.02 265);
-  --muted-foreground: oklch(0.72 0.02 260);
-  --accent: oklch(0.3 0.06 280);
-  --accent-foreground: oklch(0.85 0.12 280);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
+  --primary: #f3f6f9;
+  --primary-foreground: #0a0e15;
+  --secondary: rgb(255 255 255 / 0.08);
+  --secondary-foreground: #ffffff;
+  --muted: rgb(255 255 255 / 0.07);
+  --muted-foreground: rgb(255 255 255 / 0.62);
+  --accent: rgb(255 255 255 / 0.08);
+  --accent-foreground: #ffffff;
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: #ffffff;
 
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.7 0.18 263);
+  --border: rgb(255 255 255 / 0.1);
+  --input: rgb(255 255 255 / 0.16);
+  --tone: #00e8f8;
 
-  --brand-blue: oklch(0.7 0.18 263);
-  --brand-blue-strong: oklch(0.624 0.214 259.815);
-  --brand-purple: oklch(0.72 0.22 303);
-  --brand-purple-strong: oklch(0.626 0.281 303.111);
+  --glass-sheet: rgb(11 16 26 / 0.44);
+  --glass-card: rgb(255 255 255 / 0.045);
+  --glass-card-hover: rgb(255 255 255 / 0.08);
+  --glass-plate: rgb(255 255 255 / 0.07);
+  --glass-solid: rgb(15 21 32 / 0.84);
+  --glass-edge-hi: rgb(255 255 255 / 0.4);
+  --glass-edge-lo: rgb(255 255 255 / 0.08);
+  --glass-inner: rgb(255 255 255 / 0.05);
+  --glass-shadow: rgb(0 6 18 / 0.5);
+  --glass-shadow-near: rgb(0 6 18 / 0.3);
 
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
+  --room-filter: brightness(0.72) saturate(0.9);
+  --room-veil: linear-gradient(180deg, rgb(6 10 18 / 0.34), rgb(6 10 18 / 0.58));
 
-  --sidebar: oklch(0.18 0.02 265);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.7 0.18 263);
-  --sidebar-primary-foreground: oklch(0.16 0.02 265);
-  --sidebar-accent: oklch(0.27 0.04 280);
-  --sidebar-accent-foreground: oklch(0.9 0.06 280);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.7 0.18 263);
+  --hairline: rgb(255 255 255 / 0.14);
+  --fw-body: 300;
+  --font-weight-light: 300;
+
+  --chip-active: rgb(255 255 255 / 0.11);
+  --chip-active-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), inset 0 1px 0 0 rgb(255 255 255 / 0.24), 0 10px 22px -12px rgb(0 0 0 / 0.7);
+
+  --status-current: #4ade80;
+  --status-expiring: #fbbf24;
+  --status-today: #fb923c;
+  --status-overdue: #fb7185;
+
+  --chart-2: #4ade80;
+  --chart-3: #fbbf24;
+  --chart-4: #a78bfa;
+  --chart-5: #fb7185;
+
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #f3f6f9;
+  --sidebar-primary-foreground: #0a0e15;
+  --sidebar-accent: rgb(255 255 255 / 0.07);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 0.1);
+}
+
+/* The accent, derived from --tone. Declared for the page and again for any
+   element that sets a tone of its own (class "tone-scope"), because a custom
+   property is worked out where it is declared, not where it is used.
+   --glow is the electric value (fills, glows); --glow-ink is the same hue at a
+   strength that reads as a 1px line or small text on that theme's glass. */
+:root,
+.tone-scope {
+  --glow: var(--tone);
+  --glow-ink: color-mix(in oklab, var(--tone) 74%, #04131c);
+  --glow-soft: color-mix(in srgb, var(--tone) 18%, transparent);
+  --ring: var(--glow-ink);
+  --sidebar-ring: var(--glow-ink);
+  --chart-1: var(--glow-ink);
+  --brand-blue: var(--glow-ink);
+  --brand-blue-strong: var(--glow-ink);
+  --brand-purple: var(--glow-ink);
+  --brand-purple-strong: var(--glow-ink);
+}
+.dark,
+.dark .tone-scope {
+  --glow-ink: color-mix(in oklab, var(--tone) 76%, white);
+  --glow-soft: color-mix(in srgb, var(--tone) 16%, transparent);
+}
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* The brief: light for labels, medium for titles, nothing bold. Remapping
+     the weights here thins every screen without touching its markup. */
+  --font-weight-light: 300;
+  --font-weight-medium: 450;
+  --font-weight-semibold: 500;
+  --font-weight-bold: 500;
+  --font-weight-extrabold: 500;
 }
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 6px);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -136,47 +254,414 @@
 
   --color-brand-blue: var(--brand-blue);
   --color-brand-purple: var(--brand-purple);
-}
 
-/* PropNest brand utilities — blue → purple gradient palette */
-@layer utilities {
-  .bg-brand-gradient {
-    background-image: linear-gradient(135deg, var(--brand-blue) 0%, var(--brand-purple) 100%);
-  }
-  .bg-brand-gradient-strong {
-    background-image: linear-gradient(135deg, var(--brand-blue-strong) 0%, var(--brand-purple-strong) 100%);
-  }
-  .bg-brand-gradient-soft {
-    background-image: linear-gradient(
-      135deg,
-      color-mix(in oklch, var(--brand-blue) 14%, transparent) 0%,
-      color-mix(in oklch, var(--brand-purple) 14%, transparent) 100%
-    );
-  }
-  .text-brand-gradient {
-    background-image: linear-gradient(135deg, var(--brand-blue) 0%, var(--brand-purple) 100%);
-    -webkit-background-clip: text;
-            background-clip: text;
-    -webkit-text-fill-color: transparent;
-            color: transparent;
-  }
-  .ring-brand {
-    --tw-ring-color: var(--brand-blue);
-  }
-  .bg-page-gradient {
-    background-image: linear-gradient(135deg, oklch(0.99 0.005 250) 0%, oklch(0.965 0.012 280) 100%);
-  }
-  .dark .bg-page-gradient {
-    background-image: linear-gradient(135deg, oklch(0.16 0.015 265) 0%, oklch(0.2 0.03 285) 100%);
-  }
+  --color-glow: var(--glow);
+  --color-glow-ink: var(--glow-ink);
+  --color-glow-soft: var(--glow-soft);
+  --color-hairline: var(--hairline);
+  --color-status-current: var(--status-current);
+  --color-status-expiring: var(--status-expiring);
+  --color-status-today: var(--status-today);
+  --color-status-overdue: var(--status-overdue);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    color-scheme: light;
+    /* The accent cross-fades when the house in view changes. */
+    transition: --tone 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  html.dark {
+    color-scheme: dark;
+  }
   body {
     @apply bg-background text-foreground;
-    font-family: 'Sora', 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-sans);
+    font-weight: var(--fw-body);
+    font-variant-numeric: tabular-nums;
+    /* This face ships a narrow word space (0.17em); open it to a normal one. */
+    word-spacing: 0.07em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1, h2, h3 {
+    letter-spacing: -0.015em;
+  }
+  h1 {
+    /* Tight tracking eats the word space on large light headings; give it back. */
+    word-spacing: 0.14em;
+  }
+  /* Delicate icons everywhere (lucide ships at stroke 2). */
+  svg.lucide {
+    stroke-width: 1.25;
+  }
+  ::selection {
+    background: var(--glow-soft);
+  }
+}
+
+/* ── Glass material ───────────────────────────────────────────────────────── */
+
+/* Refracting edge: a 1px ring that is bright where the light enters (top-left)
+   and nearly gone where it leaves. Drawn as a masked gradient so the glass
+   itself stays see-through. */
+@utility glass-edge {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      135deg,
+      var(--glass-edge-hi) 0%,
+      var(--glass-edge-lo) 38%,
+      var(--glass-edge-lo) 62%,
+      color-mix(in srgb, var(--glass-edge-hi) 45%, transparent) 100%
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+            mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+}
+
+/* Base plate: the large floating sheets (side rail, top bar, the main pane).
+   These are the only surfaces that blur the room; everything inside them is a
+   tint on top, which keeps scrolling smooth. */
+@utility glass-sheet {
+  @apply glass-edge;
+  border-radius: 1.75rem;
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+          backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    0 24px 60px -12px var(--glass-shadow),
+    0 4px 14px -4px var(--glass-shadow-near),
+    inset 0 0 0 1px var(--glass-inner);
+}
+
+/* Highlight plate: a card resting on a sheet. Four layers, top to bottom:
+   a pool of the card's tone under the pointer (--lit, off until hovered), the
+   sheen where light enters, a faint wash of the tone (--wash, off unless the
+   card asks for it), and the glass itself.
+   The shadow list is the card's depth: a second sheet of glass showing under
+   its bottom edge, a third that only appears on hover, the soft drop shadow, an
+   edge ring that takes the tone on hover, and the inner highlight. Hover keeps
+   the same five entries so the change animates rather than snaps. */
+@utility glass-card {
+  @apply glass-edge;
+  border-radius: 1.25rem;
+  background:
+    radial-gradient(26rem circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--tone) calc(var(--lit) * 20%), transparent), transparent 62%),
+    linear-gradient(145deg, var(--glass-inner), transparent 42%),
+    linear-gradient(color-mix(in srgb, var(--tone) var(--wash), transparent), color-mix(in srgb, var(--tone) var(--wash), transparent)),
+    var(--glass-card);
+  box-shadow:
+    0 5px 0 -3px var(--glass-plate),
+    0 9px 0 -7px transparent,
+    0 16px 32px -18px var(--glass-shadow),
+    inset 0 0 0 1px transparent,
+    inset 0 1px 0 0 var(--glass-inner);
+}
+
+/* Floating glass that sits above content (popovers, the house switcher). */
+@utility glass-float {
+  @apply glass-edge;
+  background: var(--glass-solid);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+          backdrop-filter: blur(36px) saturate(180%);
+  box-shadow:
+    0 18px 44px -10px var(--glass-shadow),
+    inset 0 0 0 1px var(--glass-inner);
+}
+
+/* A card that answers the pointer. It lifts off its sheet and leans toward the
+   cursor (--rx/--ry, set by usePointerGlass; without them it simply lifts), the
+   sheets beneath it slide into view in the card's tone, and the same tone pools
+   under the pointer. */
+@utility glass-tilt {
+  transition:
+    transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    background-color 280ms ease,
+    box-shadow 420ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 320ms ease,
+    --lit 320ms ease,
+    --wash 320ms ease;
+  transform: perspective(900px) rotateX(0deg) rotateY(0deg) translateY(0);
+  &:hover,
+  &:focus-visible {
+    --lit: 1;
+    transition-duration: 160ms, 280ms, 420ms, 320ms, 320ms, 320ms;
+    transition-timing-function: ease-out, ease, cubic-bezier(0.2, 0.7, 0.2, 1), ease, ease, ease;
+    transform: perspective(900px) rotateX(calc(var(--ry, 0) * -2deg)) rotateY(calc(var(--rx, 0) * 2deg)) translateY(-4px);
+    background-color: var(--glass-card-hover);
+    box-shadow:
+      0 8px 0 -3px color-mix(in srgb, var(--tone) 58%, var(--glass-plate)),
+      0 15px 0 -8px color-mix(in srgb, var(--tone) 26%, transparent),
+      0 30px 46px -22px color-mix(in srgb, var(--tone) 42%, var(--glass-shadow)),
+      inset 0 0 0 1px color-mix(in srgb, var(--tone) 34%, transparent),
+      inset 0 1px 0 0 var(--glass-inner);
+  }
+  &:active {
+    transform: perspective(900px) rotateX(0deg) rotateY(0deg) translateY(-1px);
+  }
+  &:disabled,
+  &[aria-disabled="true"] {
+    opacity: 0.5;
+    transform: none;
+  }
+}
+
+/* Hairline meter: a 1px track with a 2px fill. */
+@utility hairline-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(var(--hairline), var(--hairline)) center / 100% 1px no-repeat;
+}
+@utility hairline-fill {
+  height: 2px;
+  background: var(--glow-ink);
+  box-shadow: 0 0 10px 0 var(--glow-soft);
+  transition: width 500ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@utility glow-dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent), 0 0 12px 0 currentColor;
+}
+
+/* Thin, quiet scrollbars inside glass panes. */
+@utility scroll-glass {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: var(--hairline);
+    border-radius: 999px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* ── Theme layer for production screens ───────────────────────────────────────
+   Unlayered on purpose: these beat the utility classes the screens already
+   carry, so Tenants, Finance, Reports, Calendar, Settings and every sheet take
+   the glass look with their production markup untouched. */
+
+/* The old two-colour brand gradient becomes: plain ink for headings… */
+.text-brand-gradient {
+  background-image: none;
+  -webkit-text-fill-color: currentColor;
+  color: inherit;
+}
+h1:has(.text-brand-gradient),
+h1.text-3xl {
+  font-weight: 300;
+  letter-spacing: -0.03em;
+}
+/* …a solid pane for "this one is selected"… */
+.bg-brand-gradient,
+.bg-brand-gradient-strong {
+  background-image: none;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+/* …and a quiet tint behind icons. */
+.bg-brand-gradient-soft {
+  background-image: none;
+  background-color: var(--muted);
+}
+.bg-brand-gradient-soft.text-brand-blue {
+  color: var(--foreground);
+}
+.bg-page-gradient {
+  background-image: none;
+}
+
+/* Every progress bar becomes a hairline with an accent fill. */
+:is(.h-1\.5, .h-2).overflow-hidden.rounded-full.bg-muted {
+  height: 2px;
+  overflow: visible;
+  border-radius: 0;
+  background: linear-gradient(var(--hairline), var(--hairline)) center / 100% 1px no-repeat;
+}
+:is(.h-1\.5, .h-2).overflow-hidden.rounded-full.bg-muted > * {
+  height: 2px;
+  border-radius: 0;
+}
+:is(.h-1\.5, .h-2).overflow-hidden.rounded-full.bg-muted > .bg-brand-gradient {
+  background-color: var(--glow-ink);
+  box-shadow: 0 0 10px 0 var(--glow-soft);
+}
+
+/* Status pills: a tinted pane with a hairline of the status colour, not a
+   solid block. One rule per colour the production badges use. */
+span.rounded-full:is(.bg-rose-600, .bg-rose-50, .bg-orange-500, .bg-amber-100, .bg-emerald-100, .bg-emerald-50) {
+  --pill: var(--status-current);
+  background: color-mix(in srgb, var(--pill) 17%, transparent);
+  color: color-mix(in oklab, var(--pill) 84%, var(--foreground));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill) 46%, transparent);
+  font-weight: 450;
+}
+span.rounded-full:is(.bg-rose-600, .bg-rose-50) { --pill: var(--status-overdue); }
+span.rounded-full.bg-orange-500 { --pill: var(--status-today); }
+span.rounded-full.bg-amber-100 { --pill: var(--status-expiring); }
+
+/* Cards and tables written as plain bordered boxes. */
+.rounded-xl.border.bg-card {
+  border-color: transparent;
+  background:
+    linear-gradient(145deg, var(--glass-inner), transparent 42%),
+    var(--glass-card);
+  box-shadow:
+    0 5px 0 -3px var(--glass-plate),
+    0 16px 32px -18px var(--glass-shadow),
+    inset 0 0 0 1px var(--glass-edge-lo),
+    inset 0 1px 0 0 var(--glass-edge-hi);
+}
+
+/* The house the dashboard is showing: its card stays lit in its own tone, and
+   the other houses step back. */
+.glass-card[data-focus="on"] {
+  --wash: 13%;
+  box-shadow:
+    0 8px 0 -3px color-mix(in srgb, var(--tone) 62%, var(--glass-plate)),
+    0 15px 0 -8px color-mix(in srgb, var(--tone) 28%, transparent),
+    0 30px 50px -22px color-mix(in srgb, var(--tone) 55%, var(--glass-shadow)),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--tone) 78%, transparent),
+    inset 0 1px 0 0 var(--glass-inner);
+}
+.glass-card[data-focus="off"]:not(:hover, :focus-within) {
+  opacity: 0.74;
+}
+
+/* Layers that open above the page are frosted, heavier glass. */
+[data-slot="sheet-content"],
+[data-slot="alert-dialog-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="select-content"],
+[data-slot="tooltip-content"] {
+  background: var(--glass-solid);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+          backdrop-filter: blur(28px) saturate(180%);
+  border-color: var(--glass-edge-lo);
+  box-shadow:
+    0 24px 60px -12px var(--glass-shadow),
+    inset 0 1px 0 0 var(--glass-edge-lo);
+}
+[data-slot="tooltip-content"] {
+  color: var(--foreground);
+}
+[data-slot="tooltip-content"] svg {
+  display: none;
+}
+[data-slot="sheet-overlay"],
+[data-slot="alert-dialog-overlay"] {
+  background: rgb(4 8 14 / 0.32);
+  -webkit-backdrop-filter: blur(3px);
+          backdrop-filter: blur(3px);
+}
+
+/* Side sheets float clear of the screen edge like every other pane. */
+:is([data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]):is(.right-0, .left-0) {
+  top: 0.75rem;
+  bottom: 0.75rem;
+  height: auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 1.75rem;
+}
+/* On a phone a sheet is as wide as the screen; keep the same margin all round.
+   (Wider screens keep each sheet's own max-width.) */
+@media (max-width: 639.98px) {
+  :is([data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]):is(.right-0, .left-0) {
+    width: calc(100vw - 1.5rem);
+  }
+}
+:is([data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]).right-0 {
+  right: 0.75rem;
+}
+:is([data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]).left-0 {
+  left: 0.75rem;
+}
+[data-slot="sidebar"][data-mobile="true"] {
+  background: var(--glass-solid);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+          backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: 0 24px 60px -12px var(--glass-shadow), inset 0 1px 0 0 var(--glass-edge-lo);
+}
+/* Action rows at the foot of a sheet wrap rather than run off its edge. */
+[data-slot="sheet-content"] footer > .flex {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+[data-slot="sheet-content"] footer [data-slot="button"] {
+  gap: 0.4rem;
+  padding-inline: 0.8rem;
+  font-size: 0.8125rem;
+}
+[data-slot="sheet-content"] :is(footer, header).bg-card {
+  background: transparent;
+}
+
+/* The side rail is a floating sheet. */
+[data-slot="sidebar-inner"] {
+  border: 0 !important;
+  border-radius: 1.75rem !important;
+  background: var(--glass-sheet);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+          backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    0 24px 60px -12px var(--glass-shadow),
+    inset 0 0 0 1px var(--glass-inner),
+    inset 1px 1px 0 0 var(--glass-edge-lo) !important;
+}
+
+/* Calendar: only today carries the accent; a day with entries is just a day. */
+.border-brand-blue\/30 {
+  border-color: var(--border);
+}
+.uppercase.text-brand-blue {
+  color: var(--foreground);
+}
+
+/* Small uppercase labels read as shouting on glass; let them be quiet words. */
+.uppercase.tracking-wider,
+.uppercase.tracking-wide {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 300;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    transition: none;
+  }
+  .glass-tilt,
+  .glass-tilt:hover {
+    transition: none;
+    transform: none;
+  }
+  .hairline-fill {
+    transition: none;
+  }
+}
+
+/* Browsers without backdrop-filter get a solid pane instead of unreadable text. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-sheet,
+  [data-slot="sidebar-inner"] {
+    background: var(--glass-solid);
   }
 }

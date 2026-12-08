@@ -1,80 +1,54 @@
 import {
-	Collapsible,
-	CollapsibleContent,
-	CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
-	SidebarGroup,
-	SidebarGroupLabel,
-	SidebarMenu,
-	SidebarMenuButton,
-	SidebarMenuItem,
-	SidebarMenuSub,
-	SidebarMenuSubButton,
-	SidebarMenuSubItem,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import type { SidebarNavGroup } from "@/components/app-shared";
-import { ChevronRightIcon } from "lucide-react";
 
+/**
+ * One labelled group in the side rail. The current screen is a lit pane with a
+ * hairline of the accent on its leading edge; the rest are quiet words.
+ */
 export function NavGroup({ label, items }: SidebarNavGroup) {
-	return (
-		<SidebarGroup>
-			{label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
-			<SidebarMenu>
-				{items.map((item) => (
-					<Collapsible
-						asChild
-						className="group/collapsible"
-						defaultOpen={
-							!!item.isActive ||
-							item.subItems?.some((i) => !!i.isActive)
-						}
-						key={item.title}
-					>
-						<SidebarMenuItem>
-							{item.subItems?.length ? (
-								<>
-									<CollapsibleTrigger asChild>
-										<SidebarMenuButton isActive={item.isActive}>
-											{item.icon}
-											<span>{item.title}</span>
-											<ChevronRightIcon className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
-										</SidebarMenuButton>
-									</CollapsibleTrigger>
-									<CollapsibleContent>
-										<SidebarMenuSub>
-											{item.subItems?.map((subItem) => (
-												<SidebarMenuSubItem key={subItem.title}>
-													<SidebarMenuSubButton
-														asChild
-														isActive={subItem.isActive}
-													>
-														<a href={subItem.path}>
-															{subItem.icon}
-															<span>{subItem.title}</span>
-														</a>
-													</SidebarMenuSubButton>
-												</SidebarMenuSubItem>
-											))}
-										</SidebarMenuSub>
-									</CollapsibleContent>
-								</>
-							) : (
-								<SidebarMenuButton
-									asChild
-									isActive={item.isActive}
-									className="data-[active=true]:bg-brand-gradient! data-[active=true]:text-white! data-[active=true]:shadow-sm data-[active=true]:hover:brightness-110 data-[active=true]:[&_span]:text-white! data-[active=true]:[&_svg]:text-white!"
-								>
-									<a href={item.path}>
-										{item.icon}
-										<span>{item.title}</span>
-									</a>
-								</SidebarMenuButton>
-							)}
-						</SidebarMenuItem>
-					</Collapsible>
-				))}
-			</SidebarMenu>
-		</SidebarGroup>
-	);
+  return (
+    <SidebarGroup className="py-1.5">
+      {label && (
+        <SidebarGroupLabel className="h-7 px-3 text-[11px] font-light tracking-[0.02em] text-muted-foreground">
+          {label}
+        </SidebarGroupLabel>
+      )}
+      <SidebarMenu className="gap-0.5">
+        {items.map((item) => (
+          <SidebarMenuItem key={item.title}>
+            <SidebarMenuButton
+              asChild
+              isActive={item.isActive}
+              tooltip={item.title}
+              className={[
+                "relative h-10 gap-3 rounded-xl px-3 text-[14px] font-light text-foreground/70 transition-colors duration-300",
+                "hover:bg-foreground/6 hover:text-foreground active:bg-foreground/8",
+                "data-[active=true]:bg-[var(--chip-active)] data-[active=true]:font-medium data-[active=true]:text-foreground data-[active=true]:shadow-[var(--chip-active-shadow)]",
+                // The icon takes the accent when its screen is open, and leans in on hover.
+                "[&>svg]:size-[18px] [&>svg]:transition-[color,transform] [&>svg]:duration-300",
+                "hover:[&>svg]:translate-x-0.5 hover:[&>svg]:text-glow-ink data-[active=true]:[&>svg]:text-glow-ink",
+              ].join(" ")}
+            >
+              <a href={item.path} aria-current={item.isActive ? "page" : undefined}>
+                {item.isActive && (
+                  <span
+                    aria-hidden
+                    className="absolute left-0 top-1/2 h-4 w-px -translate-y-1/2 bg-glow-ink shadow-[0_0_8px_1px_var(--glow)] group-data-[collapsible=icon]:hidden"
+                  />
+                )}
+                {item.icon}
+                <span>{item.title}</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
+    </SidebarGroup>
+  );
 }

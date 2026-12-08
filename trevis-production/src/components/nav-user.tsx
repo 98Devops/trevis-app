@@ -29,7 +29,7 @@ export function NavUser() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="flex cursor-pointer items-center gap-2 rounded-lg border bg-card px-2 py-1 transition-colors hover:bg-muted"
+          className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-foreground/5 py-1 pl-1.5 pr-3 shadow-[inset_0_0_0_1px_var(--hairline)] outline-none transition-colors hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/60"
           aria-label="Account menu"
         >
           <Avatar className="size-7">

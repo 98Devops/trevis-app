@@ -5,43 +5,59 @@ import { SearchIcon } from "lucide-react";
 import { Panel } from "./panel";
 import { StatCard } from "./stat-card";
 import { DeltaPill } from "./delta-pill";
-import { CoverageStatusBadge, coverageSubLabel } from "./coverage";
+import { DisplayStatusBadge, displaySubLabel, balanceNote } from "./coverage";
 import { money } from "./fmt";
-import { usePortfolio, usePortfolioCoverage, usePortfolioAttention } from "./use-portfolio";
+import { usePortfolio, usePortfolioCoverage, usePortfolioAttention, usePortfolioFinance } from "./use-portfolio";
 import { useNav } from "@/lib/propnest-nav";
 import { cn } from "@/lib/utils";
 
-type Filter = "ALL" | "OVERDUE" | "EXPIRING_SOON" | "DUE_TODAY" | "CURRENT";
+// Same lenses as Finance: Overdue + Partial are the two ways to owe (Partial is
+// money-based), the rest are coverage badges. (No 'Owing' chip.)
+type Filter = "ALL" | "OVERDUE" | "DUE_TODAY" | "PARTIAL" | "EXPIRING_SOON" | "PAID_UP";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "ALL",            label: "All" },
   { key: "OVERDUE",        label: "Overdue" },
   { key: "DUE_TODAY",      label: "Due today" },
+  { key: "PARTIAL",        label: "Partial" },
   { key: "EXPIRING_SOON",  label: "Expiring soon" },
-  { key: "CURRENT",        label: "Current" },
+  { key: "PAID_UP",        label: "Paid up" },
 ];
 
 export function Tenants() {
   const { allTenants, totals } = usePortfolio();
-  const { coverageMap, loading } = usePortfolioCoverage();
-  const { count: attentionCount, totalOutstanding } = usePortfolioAttention();
+  const { loading } = usePortfolioCoverage();
+  const { count: attentionCount, totalBalanceDue } = usePortfolioAttention();
+  // Engine-derived balances (balanceOwed) — replaces the legacy calendar-month
+  // rent−paid figure that reset to full rent every 1st.
+  const { records: financeRecords } = usePortfolioFinance();
   const { openProperty, openTenant } = useNav();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("ALL");
 
+  // One shared coverage row per tenant (balanceDue, displayStatus, paidUntil…) —
+  // the same records Finance renders, so the two pages can never disagree.
+  const rowById = useMemo(
+    () => new Map(financeRecords.map((r) => [r.id, r])),
+    [financeRecords],
+  );
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allTenants
-      .map((t) => ({ ...t, coverage: coverageMap.get(t.id) ?? null }))
+      .map((t) => {
+        const cov = rowById.get(t.id) ?? null;
+        return { ...t, cov, balanceDue: cov?.balanceDue ?? 0 };
+      })
       .filter((t) => {
         if (q && !(t.name.toLowerCase().includes(q) || t.property.toLowerCase().includes(q) || t.room.toLowerCase().includes(q))) return false;
-        if (filter !== "ALL") {
-          const status = t.coverage?.status ?? "EXCLUDED";
-          if (status !== filter) return false;
-        }
+        // Partial is money-based (catches overdue under-payers too); the rest
+        // match the coverage badge.
+        if (filter === "PARTIAL") return (t.cov?.partialShortAmount ?? 0) > 0;
+        if (filter !== "ALL") return t.cov?.displayStatus === filter;
         return true;
       });
-  }, [allTenants, coverageMap, search, filter]);
+  }, [allTenants, rowById, search, filter]);
 
 
   return (
@@ -77,12 +93,12 @@ export function Tenants() {
           delta={attentionCount > 0
             ? <DeltaPill tone="negative">{attentionCount}</DeltaPill>
             : <DeltaPill tone="positive">0</DeltaPill>}
-          caption={attentionCount === 0 ? "All up to date" : "Overdue / due today / expiring soon"}
+          caption={attentionCount === 0 ? "All up to date" : "Coverage expired or ends today"}
         />
         <StatCard
-          label="Outstanding (coverage)"
-          value={money(totalOutstanding)}
-          caption="Days overdue × daily rate"
+          label="Outstanding"
+          value={money(totalBalanceDue)}
+          caption="Overdue + partial across the portfolio"
         />
       </section>
 
@@ -156,16 +172,21 @@ export function Tenants() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <CoverageStatusBadge coverage={t.coverage} />
-                      <span className="text-xs text-muted-foreground">{coverageSubLabel(t.coverage)}</span>
+                      <DisplayStatusBadge row={t.cov} />
+                      <span className="text-xs text-muted-foreground">{displaySubLabel(t.cov)}</span>
                     </div>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{money(t.rent)}</TableCell>
                   <TableCell className="pe-5 text-right tabular-nums">
                     <span className={cn(
                       "font-semibold",
-                      t.balance > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground",
-                    )}>{money(t.balance)}</span>
+                      (t.cov?.overdueAmount ?? 0) > 0 ? "text-rose-600 dark:text-rose-400"
+                        : (t.cov?.partialShortAmount ?? 0) > 0 ? "text-amber-600 dark:text-amber-400"
+                        : "text-foreground",
+                    )}>{t.balanceDue > 0 ? money(t.balanceDue) : "—"}</span>
+                    {t.cov && balanceNote(t.cov) && (
+                      <div className="text-[11px] text-muted-foreground">{balanceNote(t.cov)}</div>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

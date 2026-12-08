@@ -35,15 +35,15 @@ export function MonthlyTrend() {
           <AreaChart data={monthlyTrend} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id="propnest-area" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%"   stopColor="var(--brand-blue)"   stopOpacity={0.45} />
-                <stop offset="100%" stopColor="var(--brand-purple)" stopOpacity={0.02} />
+                <stop offset="0%"   stopColor="var(--brand-blue)"   stopOpacity={0.1} />
+                <stop offset="100%" stopColor="var(--brand-purple)" stopOpacity={0} />
               </linearGradient>
               <linearGradient id="propnest-line" x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0%"   stopColor="var(--brand-blue)" />
                 <stop offset="100%" stopColor="var(--brand-purple)" />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+            <CartesianGrid stroke="currentColor" strokeOpacity={0.05} vertical={false} />
             <XAxis dataKey="label" tickLine={false} axisLine={false} stroke="var(--muted-foreground)" fontSize={11} />
             <YAxis
               tickFormatter={(v) => moneyCompact(Number(v))}
@@ -56,8 +56,8 @@ export function MonthlyTrend() {
             <Tooltip
               cursor={{ stroke: "var(--brand-blue)", strokeOpacity: 0.3 }}
               contentStyle={{
-                background: "var(--popover)",
-                border: "1px solid var(--border)",
+                background: "var(--glass-solid)",
+                border: "1px solid var(--glass-edge-lo)",
                 borderRadius: 10,
                 fontSize: 12,
               }}
@@ -67,9 +67,9 @@ export function MonthlyTrend() {
               type="monotone"
               dataKey="collected"
               stroke="url(#propnest-line)"
-              strokeWidth={2.5}
+              strokeWidth={1}
               fill="url(#propnest-area)"
-              activeDot={{ r: 4, fill: "var(--brand-purple)", stroke: "white", strokeWidth: 2 }}
+              activeDot={{ r: 3, fill: "var(--brand-purple)", stroke: "var(--glass-edge-hi)", strokeWidth: 1 }}
             />
           </AreaChart>
         </ResponsiveContainer>

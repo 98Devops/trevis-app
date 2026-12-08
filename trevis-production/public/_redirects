@@ -1,0 +1,3 @@
+# SPA fallback: serve index.html for any path Netlify can't find as a file,
+# so deep links and hard refreshes load the app instead of a 404.
+/*    /index.html   200

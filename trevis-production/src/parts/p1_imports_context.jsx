@@ -23,6 +23,21 @@ export function AuthProvider({ children }) {
 
     let cancelled = false;
 
+    // Safety net: if auth never resolves (a hung/blocked request), stop the
+    // spinner and fall back to the login screen. 15s — up from 5s — so a SLOW
+    // mobile connection has time to finish loading the session first; a premature
+    // 5s fallback looked identical to "being blocked" on patchy mobile data.
+    // Cleared the instant auth settles (loadProfile's finally), so a fast
+    // connection never waits on it — and the old `if (loading)` closure bug
+    // (loading was captured as its initial `true`) is gone.
+    let authTimeout = setTimeout(() => {
+      if (!cancelled) {
+        console.warn('[PropNest] Auth timed out (15s) — showing login fallback');
+        setLoading(false);
+      }
+    }, 15000);
+    const clearAuthTimeout = () => { if (authTimeout) { clearTimeout(authTimeout); authTimeout = null; } };
+
     const loadProfile = async () => {
       try {
         debug('[PropNest] Loading user profile...');
@@ -36,14 +51,8 @@ export function AuthProvider({ children }) {
         // pointed at the demo database of generated tenants) and the gate is
         // skipped — anyone may Google-sign-in and look around. NEVER set this
         // on a build pointed at the production database.
-        const OPEN_DEMO = String(import.meta.env.VITE_DEMO_MODE || "").toLowerCase() === "open";
-        const ALLOWED_EMAILS = [
-          "admin@propnest.app",     // demo
-          "manager@propnest.app",   // demo
-          "tfrsuperfx@gmail.com",   // owner / dev
-          "trevisdaradi@gmail.com", // Trevis (owner, ADMIN)
-          "daradit@africau.edu",    // Trevis (university email)
-        ];
+        const OPEN_DEMO = true; // demo build: built-in sample data, anyone may look around
+        const ALLOWED_EMAILS = []; // demo build: no staff list (see OPEN_DEMO)
 
         const { data: { session } } = await supabase.auth.getSession();
 
@@ -63,6 +72,9 @@ export function AuthProvider({ children }) {
       } catch (err) {
         console.error('[PropNest] Profile load error:', err);
         if (!cancelled) { setUser(null); setLoading(false); }
+      } finally {
+        // Auth resolved (success, denial, or error) — retire the safety net.
+        clearAuthTimeout();
       }
     };
 
@@ -80,15 +92,7 @@ export function AuthProvider({ children }) {
       }
     });
 
-    // Safety timeout
-    const timeout = setTimeout(() => {
-      if (loading) {
-        console.warn('[PropNest] Auth timed out');
-        setLoading(false);
-      }
-    }, 5000);
-
-    return () => { cancelled = true; clearTimeout(timeout); subscription.unsubscribe(); };
+    return () => { cancelled = true; clearAuthTimeout(); subscription.unsubscribe(); };
   }, []);
 
   const login = async (email, password) => {
@@ -131,6 +135,9 @@ export const useData = () => useContext(DataContext);
 export function DataProvider({ children }) {
   const { user } = useAuth();
   const [properties, setProperties] = useState([]);
+  // Former tenants whose room row no longer exists — their payments still count
+  // toward money received (see services/incomeLedger.js).
+  const [unallocated, setUnallocated] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -142,11 +149,11 @@ export function DataProvider({ children }) {
       debug('[PropNest] Fetching properties...');
       // Retry transient failures (network blip) so the dashboard self-heals
       // instead of flashing an error on first load. Read-only — safe to retry.
-      const { data, error: err } = await withRetry(() => getProperties());
+      const { data, error: err, unallocated: roomless } = await withRetry(() => getProperties());
       debugTimeEnd(`[Perf] ${timerId}`);
       debug('[PropNest] Properties:', data?.length, 'error:', err?.message);
       if (err) { setError(err.message); }
-      else { setProperties(data || []); setError(null); }
+      else { setProperties(data || []); setUnallocated(roomless || []); setError(null); }
     } catch (err) {
       console.error('[PropNest] Properties fetch error:', err);
       setError(err.message);
@@ -157,11 +164,11 @@ export function DataProvider({ children }) {
   useEffect(() => {
     if (!isConfigured) { setLoading(false); return; }
     if (user) { refresh(); }
-    else { setProperties([]); setLoading(false); }
+    else { setProperties([]); setUnallocated([]); setLoading(false); }
   }, [user, refresh]);
 
   return (
-    <DataContext.Provider value={{ properties, loading, error, refresh, setProperties }}>
+    <DataContext.Provider value={{ properties, unallocated, loading, error, refresh, setProperties }}>
       {children}
     </DataContext.Provider>
   );

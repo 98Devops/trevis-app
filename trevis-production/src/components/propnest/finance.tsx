@@ -3,7 +3,8 @@ import { Panel } from "./panel";
 import { StatCard } from "./stat-card";
 import { DeltaPill } from "./delta-pill";
 import { MonthlyTrend } from "./monthly-trend";
-import { CoverageStatusBadge, coverageSubLabel } from "./coverage";
+import { DisplayStatusBadge, displaySubLabel, balanceNote } from "./coverage";
+import { PartialBalancesPanel } from "./partial-balances-panel";
 import { money } from "./fmt";
 import { usePortfolio } from "./use-portfolio";
 import { usePortfolioFinance, type AttentionRow } from "./coverage-context";
@@ -18,14 +19,17 @@ import { toast } from "sonner";
 // Engine modules (brief §3) — exact legacy filter/sort semantics, no re-derivation.
 import { filterFinanceRecords, sortByCoverageEnd } from "@/services/dashboardAttention.js";
 
-type Filter = "ALL" | "OVERDUE" | "DUE_TODAY" | "EXPIRING_SOON" | "CURRENT";
+// Overdue and Partial are the two ways to owe, each its own lens. The other
+// three are the remaining coverage badges. (No 'Owing' chip — see the vocab.)
+type Filter = "ALL" | "OVERDUE" | "DUE_TODAY" | "PARTIAL" | "EXPIRING_SOON" | "PAID_UP";
 
 const FILTERS: { key: Filter; label: string; tone: string }[] = [
   { key: "ALL",            label: "All",           tone: "text-muted-foreground" },
   { key: "OVERDUE",        label: "Overdue",       tone: "text-rose-600 dark:text-rose-400" },
   { key: "DUE_TODAY",      label: "Due today",     tone: "text-orange-600 dark:text-orange-400" },
-  { key: "EXPIRING_SOON",  label: "Expiring soon", tone: "text-amber-600 dark:text-amber-400" },
-  { key: "CURRENT",        label: "Current",       tone: "text-emerald-600 dark:text-emerald-400" },
+  { key: "PARTIAL",        label: "Partial",       tone: "text-amber-600 dark:text-amber-400" },
+  { key: "EXPIRING_SOON",  label: "Expiring soon", tone: "text-muted-foreground" },
+  { key: "PAID_UP",        label: "Paid up",       tone: "text-emerald-600 dark:text-emerald-400" },
 ];
 
 export function Finance() {
@@ -37,22 +41,45 @@ export function Finance() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  // Per-status counts + outstanding (coverage), for the chips and the summary cards.
+  // Per-badge counts + balances. Badges partition ALL: every owing tenant is
+  // OVERDUE or PARTIAL, so OVERDUE.balance + PARTIAL.balance === Outstanding and
+  // OVERDUE.count + PARTIAL.count === owing. Nothing double-counts.
   const buckets = useMemo(() => {
     const m: Record<string, { count: number; balance: number }> = {
       ALL: { count: records.length, balance: 0 },
       OVERDUE: { count: 0, balance: 0 },
       DUE_TODAY: { count: 0, balance: 0 },
+      PARTIAL: { count: 0, balance: 0 },
       EXPIRING_SOON: { count: 0, balance: 0 },
-      CURRENT: { count: 0, balance: 0 },
+      PAID_UP: { count: 0, balance: 0 },
     };
     for (const r of records) {
-      m.ALL.balance += r.outstanding;
-      const b = m[r.coverageStatus];
-      if (b) { b.count += 1; b.balance += r.outstanding; }
+      m.ALL.balance = Math.round((m.ALL.balance + r.balanceDue) * 100) / 100;
+      const b = m[r.displayStatus];
+      if (b) { b.count += 1; b.balance = Math.round((b.balance + r.balanceDue) * 100) / 100; }
     }
     return m;
   }, [records]);
+
+  // Money by COMPONENT (balance = overdue $ + partial $). A tenant can be BOTH
+  // overdue AND partial; each dollar is counted once in its own component, so
+  // Outstanding = overdue$ + partial$ exactly and the "Partial balances" panel
+  // (which lists EVERY partial-ower, overdue or not) totals to partial$. Counts
+  // may overlap — that's honest (a tenant behind on time can also owe a partial).
+  const comp = useMemo(() => {
+    let overdue = 0, partial = 0, outstanding = 0, owing = 0, overdueCount = 0, partialCount = 0;
+    for (const r of records) {
+      const od = Number(r.overdueAmount) || 0;
+      const pt = Number(r.partialShortAmount) || 0;
+      overdue += od; partial += pt; outstanding += Number(r.balanceDue) || 0;
+      if ((Number(r.balanceDue) || 0) > 0) owing += 1;
+      if (od > 0) overdueCount += 1;
+      if (pt > 0) partialCount += 1;
+    }
+    const c = (n: number) => Math.round(n * 100) / 100;
+    return { overdue: c(overdue), partial: c(partial), outstanding: c(outstanding), owing, overdueCount, partialCount };
+  }, [records]);
+  const owingCount = comp.owing;
 
   const filtered = useMemo(() => {
     let list = filterFinanceRecords(records, filter) as AttentionRow[];
@@ -84,9 +111,9 @@ export function Finance() {
   const exportSelected = () => {
     const rows = filtered.filter((r) => selected.has(r.id));
     if (rows.length === 0) return;
-    const headers = ["Tenant", "Property", "Room", "Monthly rent", "Daily rate", "Coverage ends", "Status", "Days", "Outstanding"] as const;
+    const headers = ["Tenant", "Property", "Room", "Monthly rent", "Daily rate", "Paid until", "Status", "Days", "Balance owed", "Overdue amount"] as const;
     const body = rows.map((r) => [
-      r.name, r.property, r.room, r.roomRent, r.dailyRate, r.coverageEnd ?? "", r.coverageStatus, r.daysLabel, r.outstanding,
+      r.name, r.property, r.room, r.roomRent, r.dailyRate, r.coverageEnd ?? "", r.displayStatus, r.daysLabel, r.balanceDue, r.outstanding,
     ]);
     downloadCsv(`PropNest_finance_${timestamp()}.csv`, headers, body);
     toast.success("Selection exported", { description: `${rows.length} tenant${rows.length === 1 ? "" : "s"} exported.` });
@@ -112,24 +139,30 @@ export function Finance() {
           label="Collected"
           value={money(totals.collected)}
           delta={<DeltaPill tone={totals.collectionRate >= 90 ? "positive" : "neutral"}>{totals.collectionRate}%</DeltaPill>}
-          caption={`of ${money(totals.expected)} expected this month`}
+          caption={
+            totals.collectedFormer > 0
+              ? `of ${money(totals.expected)} expected this month · incl. ${money(totals.collectedFormer)} from former tenants`
+              : `of ${money(totals.expected)} expected this month`
+          }
           progress={totals.collectionRate}
         />
         <StatCard
-          label="Outstanding (coverage)"
-          value={money(buckets.ALL.balance)}
-          delta={buckets.ALL.balance > 0 ? <DeltaPill tone="negative">owed</DeltaPill> : <DeltaPill tone="positive">clear</DeltaPill>}
-          caption="Days overdue × daily rate"
+          label="Outstanding"
+          value={money(comp.outstanding)}
+          delta={owingCount > 0 ? <DeltaPill tone="negative">{owingCount}</DeltaPill> : <DeltaPill tone="positive">clear</DeltaPill>}
+          caption={owingCount > 0
+            ? `${money(comp.overdue)} overdue + ${money(comp.partial)} partial`
+            : "Everyone paid up"}
         />
         <StatCard
-          label="Overdue tenants"
-          value={String(buckets.OVERDUE.count)}
-          caption={`${money(buckets.OVERDUE.balance)} outstanding`}
+          label="Overdue students"
+          value={String(comp.overdueCount)}
+          caption={comp.overdueCount > 0 ? `${money(comp.overdue)} overdue · needs attention` : "none"}
         />
         <StatCard
-          label="Expiring soon"
-          value={String(buckets.EXPIRING_SOON.count + buckets.DUE_TODAY.count)}
-          caption="Within 7 days"
+          label="Partial students"
+          value={String(comp.partialCount)}
+          caption={comp.partialCount > 0 ? `${money(comp.partial)} in partial balances` : "none"}
         />
       </section>
 
@@ -144,8 +177,9 @@ export function Finance() {
             {[
               { key: "OVERDUE",       label: "Overdue",       tone: "bg-rose-500" },
               { key: "DUE_TODAY",     label: "Due today",     tone: "bg-orange-500" },
-              { key: "EXPIRING_SOON", label: "Expiring soon", tone: "bg-amber-500" },
-              { key: "CURRENT",       label: "Current",       tone: "bg-emerald-500" },
+              { key: "PARTIAL",       label: "Partial",       tone: "bg-amber-500" },
+              { key: "EXPIRING_SOON", label: "Expiring soon", tone: "bg-slate-400" },
+              { key: "PAID_UP",       label: "Paid up",       tone: "bg-emerald-500" },
             ].map((b) => {
               const data = buckets[b.key]!;
               const pct = records.length > 0 ? Math.round((data.count / records.length) * 100) : 0;
@@ -166,6 +200,10 @@ export function Finance() {
           </div>
         </Panel>
       </section>
+
+      {/* Tracked partial balances (stored ledger) — the money owed from short
+          payments, kept until cleared. The full coverage ledger follows below. */}
+      <PartialBalancesPanel />
 
       <Panel>
         <header className="space-y-3 border-b px-5 py-4">
@@ -274,14 +312,22 @@ export function Finance() {
                 <TableCell className="tabular-nums text-muted-foreground">{r.coverageEnd ?? "—"}</TableCell>
                 <TableCell>
                   <div className="flex items-center gap-2">
-                    <CoverageStatusBadge coverage={{ status: r.coverageStatus }} />
-                    <span className="text-xs text-muted-foreground">{coverageSubLabel({ status: r.coverageStatus, daysRemaining: r.daysRemaining ?? undefined, daysOverdue: r.daysOverdue ?? undefined })}</span>
+                    <DisplayStatusBadge row={r} />
+                    <span className="text-xs text-muted-foreground">{displaySubLabel(r)}</span>
                   </div>
                 </TableCell>
                 <TableCell className="pe-5 text-right tabular-nums">
-                  <span className={cn("font-semibold", r.outstanding > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground")}>
-                    {r.outstanding > 0 ? money(r.outstanding) : "—"}
+                  <span className={cn(
+                    "font-semibold",
+                    r.overdueAmount > 0 ? "text-rose-600 dark:text-rose-400"
+                      : r.partialShortAmount > 0 ? "text-amber-600 dark:text-amber-400"
+                      : "text-foreground",
+                  )}>
+                    {r.balanceDue > 0 ? money(r.balanceDue) : "—"}
                   </span>
+                  {balanceNote(r) && (
+                    <div className="text-[11px] text-muted-foreground">{balanceNote(r)}</div>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

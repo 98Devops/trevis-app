@@ -33,9 +33,12 @@
 
 import { supabase } from '../lib/supabase.js';
 import { processPayment } from './paymentProcessor.js';
+import { calculateNextDueDate } from './rentCycleCalculator.js';
 import { classifyPortfolio } from './statusClassifier.js';
 import { toLocalISO, parseLocalDate } from './dateUtil.js';
 import { reportError } from '../lib/sentry.js';
+import { isFullMonthGrant } from './coverageModel.js';
+import { computeFullMonthCoverage } from './fullMonthCoverage.js';
 
 /**
  * Record payment and update student coverage
@@ -65,7 +68,11 @@ export async function recordPaymentWithCoverage({
   paymentMethod,
   receiptNumber,
   notes,
-  recordedBy
+  recordedBy,
+  // Optional: this payment is the explicit remainder of a short payment's month
+  // (owner decision: explicit clearing). Requires the R11 column; only written
+  // when provided, so ordinary payments are unaffected before/without the migration.
+  settlesPaymentId = null,
 }) {
   // TD-6: Duplicate-submit protection (defense-in-depth alongside the UI in-flight guard).
   // If an identical payment (same student, amount, date) was recorded in the last few
@@ -90,20 +97,25 @@ export async function recordPaymentWithCoverage({
     return { payment: recentDup[0], coverage: null, rebuildError: null, duplicateSuppressed: true };
   }
 
-  // 1. Insert payment record (without coverage calculation yet)
+  // 1. Insert payment record (without coverage calculation yet). A payment is
+  // just amount/date/method — coverage fields are set by rebuildStudentCoverage.
+  const insertRow = {
+    student_id: studentId,
+    amount: amountNum,
+    payment_date: paymentDate,
+    payment_method: paymentMethod,
+    receipt_number: receiptNumber || null,
+    month_year: paymentDate.substring(0, 7), // Extract YYYY-MM
+    notes: notes || null,
+    recorded_by: recordedBy,
+    // Only include the link when settling a specific month, so the insert stays
+    // valid even before the R11 column exists (ordinary payments omit the key).
+    ...(settlesPaymentId ? { settles_payment_id: settlesPaymentId } : {}),
+  };
+
   const { data: payment, error: pErr } = await supabase
     .from('payments')
-    .insert({
-      student_id: studentId,
-      amount: amountNum,
-      payment_date: paymentDate,
-      payment_method: paymentMethod,
-      receipt_number: receiptNumber || null,
-      month_year: paymentDate.substring(0, 7), // Extract YYYY-MM
-      notes: notes || null,
-      recorded_by: recordedBy
-      // coverage fields will be set by rebuildStudentCoverage
-    })
+    .insert(insertRow)
     .select()
     .single();
 
@@ -232,18 +244,20 @@ export async function getAllStudentsCoverage() {
   const { data, error } = await supabase
     .from('students')
     .select(`
-      id, 
-      full_name, 
-      status, 
-      coverage_start, 
-      coverage_end, 
-      daily_rate, 
-      next_due_date, 
+      id,
+      full_name,
+      status,
+      coverage_start,
+      coverage_end,
+      daily_rate,
+      next_due_date,
+      check_in_date,
       rooms(
-        rent_per_bed, 
-        room_number, 
+        rent_per_bed,
+        room_number,
         properties(name, color_accent)
-      )
+      ),
+      payments(id, amount, payment_date, days_covered, coverage_start_date, coverage_end_date)
     `)
     .neq('status', 'VACATED');
 
@@ -271,11 +285,13 @@ export async function getAllStudentsCoverageStrict() {
       coverage_end,
       daily_rate,
       next_due_date,
+      check_in_date,
       rooms(
         rent_per_bed,
         room_number,
         properties(name, color_accent)
-      )
+      ),
+      payments(id, amount, payment_date, days_covered, coverage_start_date, coverage_end_date)
     `)
     .neq('status', 'VACATED');
 
@@ -302,10 +318,11 @@ export async function getAllStudentsCoverageStrict() {
  * @throws {Error} If student update fails
  */
 export async function rebuildStudentCoverage(studentId) {
-  // 1. Fetch student and room rent
+  // 1. Fetch student and room rent (check_in_date anchors a 'continue' settle
+  // for a never-paid tenant — billing their stay from move-in).
   const { data: student, error: sErr } = await supabase
     .from('students')
-    .select('id, status, rooms(rent_per_bed)')
+    .select('id, status, check_in_date, rooms(rent_per_bed)')
     .eq('id', studentId)
     .single();
 
@@ -318,10 +335,13 @@ export async function rebuildStudentCoverage(studentId) {
     throw new Error('Room rent not found');
   }
 
-  // 2. Load ALL payments ordered by payment_date ASC
+  // 2. Load ALL payments ordered by payment_date ASC.
+  // select('*') (not an explicit column list) so apply_mode is read when the
+  // settlement migration has run, and simply comes back undefined (→ 'auto')
+  // when it hasn't — the rebuild stays backward-compatible either way.
   const { data: payments, error: pErr } = await supabase
     .from('payments')
-    .select('id, amount, payment_date')
+    .select('*')
     .eq('student_id', studentId)
     .order('payment_date', { ascending: true });
 
@@ -353,6 +373,14 @@ export async function rebuildStudentCoverage(studentId) {
     };
   }
 
+  // FULL-MONTH-GRANT model (owner-locked, flag-gated). Replay the ledger through
+  // the deterministic full-month engine: a short opening payment grants a full
+  // 30-day month and carries the shortfall. Byte-identical legacy path below when
+  // the flag is OFF. See fullMonthCoverage.js / coverageModel.js.
+  if (isFullMonthGrant()) {
+    return await rebuildFullMonthGrant(studentId, payments, monthlyRent);
+  }
+
   // 4. Replay all payments through processPayment()
   let currentCoverageEnd = null;
   let finalResult = null;
@@ -380,12 +408,17 @@ export async function rebuildStudentCoverage(studentId) {
     const studentState = {
       coverage_end: currentCoverageEnd,
       monthly_rent: monthlyRent,
-      status: student.status
+      status: student.status,
+      check_in_date: student.check_in_date,
     };
 
-    finalResult = processPayment(paymentInput, studentState);
-    // New chain starts on the first payment OR after any coverage gap.
-    if (chainCoverageStart === null || !finalResult.isEarlyPayment) {
+    // apply_mode (settlement anchor) replays deterministically: a payment
+    // recorded as 'continue'/'fresh' reproduces the same coverage on every
+    // rebuild. Undefined (pre-migration / normal payments) → 'auto'.
+    finalResult = processPayment(paymentInput, studentState, payment.apply_mode || 'auto');
+    // New chain starts on the first payment OR after any coverage gap. A forced
+    // 'continue' settlement is NOT a gap, so it keeps the existing chain start.
+    if (chainCoverageStart === null || (!finalResult.isEarlyPayment && payment.apply_mode !== 'continue')) {
       chainCoverageStart = finalResult.coverageStart;
     }
     currentCoverageEnd = finalResult.coverageEnd;
@@ -448,5 +481,69 @@ export async function rebuildStudentCoverage(studentId) {
     coverage_end: finalResult.coverageEnd,
     daily_rate: finalResult.dailyRate,
     next_due_date: finalResult.nextDueDate
+  };
+}
+
+/**
+ * Rebuild coverage under the FULL-MONTH-GRANT model (flag ON). Deterministic
+ * replay via fullMonthCoverage.js: each opening payment grants a full 30-day
+ * month; a short one carries its shortfall. Writes the same fields as the legacy
+ * rebuild (students coverage cache + per-payment coverage stamps) so every
+ * consumer keeps working — coverage_end now reflects the granted months.
+ *
+ * @param {string} studentId
+ * @param {Array<object>} payments - ALL payments for the student (any order)
+ * @param {number} monthlyRent
+ * @returns {Promise<{coverage_start:string|null, coverage_end:string|null, daily_rate:number|null, next_due_date:string|null}>}
+ */
+async function rebuildFullMonthGrant(studentId, payments, monthlyRent) {
+  const cov = computeFullMonthCoverage(
+    (payments || []).map((p) => ({ id: p.id, amount: parseFloat(p.amount), payment_date: p.payment_date })),
+    monthlyRent,
+  );
+
+  // Per-payment coverage stamps, written in a stable (payment id) order — same
+  // deadlock-avoidance discipline as the legacy path (Pass 2).
+  const ordered = [...cov.stamps].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  for (const s of ordered) {
+    const { error: wErr } = await supabase
+      .from('payments')
+      .update({
+        coverage_start_date: s.coverage_start_date,
+        coverage_end_date: s.coverage_end_date,
+        days_covered: s.days_covered,
+      })
+      .eq('id', s.id);
+    if (wErr) {
+      throw new Error(`Coverage metadata write failed: ${wErr.message}`);
+    }
+  }
+
+  // next_due_date anchored on the chain start's day-of-month (unchanged semantics).
+  let nextDueDate = null;
+  if (cov.coverageEnd && cov.chainStart) {
+    const anchorDay = parseLocalDate(cov.chainStart).getDate();
+    nextDueDate = toLocalISO(calculateNextDueDate(cov.coverageEnd, anchorDay));
+  }
+
+  const { error: uErr } = await supabase
+    .from('students')
+    .update({
+      coverage_start: cov.coverageStart,
+      coverage_end: cov.coverageEnd,
+      daily_rate: cov.dailyRate || null,
+      next_due_date: nextDueDate,
+    })
+    .eq('id', studentId);
+
+  if (uErr) {
+    throw new Error(`Student update failed: ${uErr.message}`);
+  }
+
+  return {
+    coverage_start: cov.coverageStart,
+    coverage_end: cov.coverageEnd,
+    daily_rate: cov.dailyRate || null,
+    next_due_date: nextDueDate,
   };
 }

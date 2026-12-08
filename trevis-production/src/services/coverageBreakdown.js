@@ -55,12 +55,26 @@ const fmtDateYear = (d) =>
  */
 export function buildCoverageBreakdown(payments, monthlyRent) {
   const safe = Array.isArray(payments) ? payments : [];
-  // Sort ASC by payment_date — same order the writer replays in.
-  const ordered = [...safe]
-    .filter((p) => p && p.payment_date != null && p.amount != null)
-    .sort((a, b) => new Date(a.payment_date) - new Date(b.payment_date));
+  const valid = safe.filter((p) => p && p.payment_date != null && p.amount != null && parseFloat(p.amount) > 0);
 
-  // Pass 1: replay and collect raw per-payment data (no labels yet).
+  // PREFER THE ENGINE'S OWN STAMPS. rebuildStudentCoverage writes each payment's
+  // real coverage period (coverStart / coverEnd / coverDays) AFTER honouring
+  // apply_mode (settlement 'continue'/'fresh') and check-in anchoring. Replaying
+  // here with a plain processPayment would ignore all of that and drift from the
+  // stored coverage_end (the "23 Jul → 12 Oct vs paid-until 21 Aug" disharmony).
+  // When every payment is stamped we render the stamps verbatim → guaranteed
+  // agreement. Only when stamps are missing (a payment not yet rebuilt) do we
+  // fall back to the live replay below.
+  const stampOf = (p) => ({
+    start: p.coverStart ?? p.coverage_start_date ?? null,
+    end: p.coverEnd ?? p.coverage_end_date ?? null,
+    days: p.coverDays ?? p.days_covered ?? null,
+  });
+  const allStamped = valid.length > 0 && valid.every((p) => {
+    const s = stampOf(p);
+    return s.start && s.end && s.days != null;
+  });
+
   const raw = [];
   let coverageEnd = null;
   // chainStart = start of the CURRENT continuous coverage chain (resets after a
@@ -68,37 +82,55 @@ export function buildCoverageBreakdown(payments, monthlyRent) {
   let chainStart = null;
   let totalDays = 0;
 
-  for (const p of ordered) {
-    const amount = parseFloat(p.amount);
-    if (!amount || amount <= 0 || !monthlyRent || monthlyRent <= 0) continue;
-
-    let result;
-    try {
-      result = processPayment(
-        { amount, payment_date: p.payment_date },
-        { coverage_end: coverageEnd, monthly_rent: monthlyRent, status: 'ACTIVE' }
-      );
-    } catch {
-      // Non-ACTIVE or invalid — skip from the breakdown (matches writer skipping).
-      continue;
+  if (allStamped) {
+    // Render the engine's stamped periods, sorted by coverage start.
+    const ordered = [...valid].sort((a, b) => String(stampOf(a).start).localeCompare(String(stampOf(b).start)));
+    let prevEnd = null;
+    for (const p of ordered) {
+      const s = stampOf(p);
+      const startISO = String(s.start).slice(0, 10);
+      const endISO = String(s.end).slice(0, 10);
+      const days = Number(s.days);
+      // Stacked (continued) when this slice begins the day after — or within —
+      // the previous slice's end; otherwise it opens a new chain after a gap.
+      const isEarly = prevEnd !== null && startISO <= addDaysISO(prevEnd, 1);
+      if (chainStart === null || !isEarly) chainStart = startISO;
+      coverageEnd = endISO;
+      totalDays += days;
+      raw.push({ amount: parseFloat(p.amount), paymentDate: p.payment_date, date: toISO(p.payment_date), days, start: startISO, end: endISO, isEarly, prepaidDaysPreserved: 0 });
+      prevEnd = endISO;
     }
-
-    const startISO = toISO(result.coverageStart);
-    const endISO = toISO(result.coverageEnd);
-    if (chainStart === null || !result.isEarlyPayment) chainStart = startISO;
-    coverageEnd = result.coverageEnd;
-    totalDays += result.coverageDays;
-
-    raw.push({
-      amount,
-      paymentDate: p.payment_date,
-      date: toISO(p.payment_date),
-      days: result.coverageDays,
-      start: startISO,
-      end: endISO,
-      isEarly: result.isEarlyPayment,
-      prepaidDaysPreserved: result.prepaidDaysPreserved,
-    });
+  } else {
+    // Fallback: live replay through the same engine (pre-stamp / legacy data).
+    const ordered = [...valid].sort((a, b) => new Date(a.payment_date) - new Date(b.payment_date));
+    for (const p of ordered) {
+      const amount = parseFloat(p.amount);
+      if (!monthlyRent || monthlyRent <= 0) continue;
+      let result;
+      try {
+        result = processPayment(
+          { amount, payment_date: p.payment_date },
+          { coverage_end: coverageEnd, monthly_rent: monthlyRent, status: 'ACTIVE' }
+        );
+      } catch {
+        continue;
+      }
+      const startISO = toISO(result.coverageStart);
+      const endISO = toISO(result.coverageEnd);
+      if (chainStart === null || !result.isEarlyPayment) chainStart = startISO;
+      coverageEnd = result.coverageEnd;
+      totalDays += result.coverageDays;
+      raw.push({
+        amount,
+        paymentDate: p.payment_date,
+        date: toISO(p.payment_date),
+        days: result.coverageDays,
+        start: startISO,
+        end: endISO,
+        isEarly: result.isEarlyPayment,
+        prepaidDaysPreserved: result.prepaidDaysPreserved,
+      });
+    }
   }
 
   // Detect a multi-year span so labels disambiguate '30 Jul' (2025) from (2026).
@@ -148,12 +180,16 @@ export function buildCoverageBreakdown(payments, monthlyRent) {
     c.isCurrent = i === chains.length - 1;
   });
 
+  // Final coverage end = the last slice's end (raw is chronological in both
+  // paths). Already an ISO day string; no Date/string ambiguity in the return.
+  const coverageEndISO = raw.length ? raw[raw.length - 1].end : null;
+
   return {
     steps,
     chains,
     totalDays,
-    coverageEnd: coverageEnd ? toISO(coverageEnd) : null,
-    coverageEndLabel: coverageEnd ? label(coverageEnd) : null,
+    coverageEnd: coverageEndISO,
+    coverageEndLabel: coverageEndISO ? label(coverageEndISO) : null,
     firstStart: chainStart, // start of current continuous chain
   };
 }
@@ -161,5 +197,13 @@ export function buildCoverageBreakdown(payments, monthlyRent) {
 // Timezone-safe: serialize by LOCAL calendar day (the engine builds dates in
 // local time). Using toISOString() here shifts dates by a day in non-UTC zones.
 function toISO(d) {
+  return toLocalISO(d);
+}
+
+// Add N days to an ISO 'yyyy-mm-dd' day, returning an ISO day. Local-time math
+// (parse as local midnight) so it never drifts across a timezone boundary.
+function addDaysISO(iso, n) {
+  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00`);
+  d.setDate(d.getDate() + n);
   return toLocalISO(d);
 }

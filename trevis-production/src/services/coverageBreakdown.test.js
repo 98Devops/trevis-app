@@ -202,4 +202,53 @@ describe('buildCoverageBreakdown', () => {
     expect(r.steps[1].line).toContain('+31d');
     expect(r.steps[1].line).toContain('early, stacked');
   });
+
+  describe('engine-stamped payments (settlement harmony)', () => {
+    // The Tafara disharmony: two SETTLE payments recorded on 23 Jul but anchored
+    // from check-in (1 Jun). The engine stamped their real periods; a plain
+    // replay from payment_date would wrongly show 23 Jul → 12 Oct. Rendering the
+    // stamps yields the true 1 Jun → 21 Aug that matches coverage_end.
+    it('renders the engine stamps verbatim, not a re-replay from payment_date', () => {
+      const r = buildCoverageBreakdown(
+        [
+          // $260 settle → 1 Jun..22 Jul (52d), anchored at check-in
+          { amount: 260, payment_date: '2026-07-23', coverStart: '2026-06-01', coverEnd: '2026-07-22', coverDays: 52 },
+          // $150 continue → 23 Jul..21 Aug (30d), stacked
+          { amount: 150, payment_date: '2026-07-23', coverStart: '2026-07-23', coverEnd: '2026-08-21', coverDays: 30 },
+        ],
+        150
+      );
+      expect(r.steps).toHaveLength(2);
+      expect(r.steps[0].start).toBe('2026-06-01'); // move-in, NOT payment date
+      expect(r.steps[0].end).toBe('2026-07-22');
+      expect(r.steps[1].isEarly).toBe(true);        // contiguous → stacked
+      expect(r.steps[1].start).toBe('2026-07-23');
+      expect(r.coverageEnd).toBe('2026-08-21');     // matches stored paid-until
+      expect(r.totalDays).toBe(82);
+      expect(r.firstStart).toBe('2026-06-01');      // one continuous chain from move-in
+      expect(r.chains).toHaveLength(1);
+    });
+
+    it('accepts DB column names (coverage_start_date/end_date/days_covered) too', () => {
+      const r = buildCoverageBreakdown(
+        [{ amount: 150, payment_date: '2026-07-23', coverage_start_date: '2026-06-01', coverage_end_date: '2026-06-30', days_covered: 30 }],
+        150
+      );
+      expect(r.steps[0].start).toBe('2026-06-01');
+      expect(r.coverageEnd).toBe('2026-06-30');
+    });
+
+    it('falls back to live replay when stamps are incomplete', () => {
+      // One stamped, one not → not allStamped → replay path (from payment_date).
+      const r = buildCoverageBreakdown(
+        [
+          { amount: 110, payment_date: '2026-05-25', coverStart: '2026-05-25', coverEnd: '2026-06-23', coverDays: 30 },
+          { amount: 114, payment_date: '2026-06-02' }, // no stamp
+        ],
+        110
+      );
+      expect(r.steps).toHaveLength(2);
+      expect(r.coverageEnd).toBe('2026-07-24'); // same as the pure-replay case
+    });
+  });
 });

@@ -3,22 +3,26 @@ import { ChevronDownIcon, BedSingleIcon, UserIcon, PlusIcon } from "lucide-react
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { money } from "./fmt";
-import { CoverageStatusBadge, coverageSubLabel } from "./coverage";
+import { DisplayStatusBadge, displaySubLabel, balanceNote } from "./coverage";
 import type { PortfolioRow } from "./use-portfolio";
+import type { AttentionRow } from "./coverage-context";
 import { RecordPaymentSheet } from "./modals/record-payment-sheet";
 import { RoomRowActions } from "./modals/room-row-actions";
 import { useNav } from "@/lib/propnest-nav";
 
 type Room = PortfolioRow["rooms"][number];
 type CoverageMap = Map<string, { status: string; daysRemaining?: number; daysOverdue?: number; coverageEnd?: string }>;
+type BalanceMap = Map<string, AttentionRow>;
 
 export function RoomRow({
   room,
   coverageMap,
+  balanceMap,
   isAdmin = false,
 }: {
   room: Room;
   coverageMap: CoverageMap;
+  balanceMap: BalanceMap;
   isAdmin?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -91,7 +95,7 @@ export function RoomRow({
           ) : (
             <ul className="divide-y divide-border">
               {real.map((s) => {
-                const cov = coverageMap.get(s.id) ?? null;
+                const bal = balanceMap.get(s.id) ?? null;
                 return (
                   <li key={s.id} className="flex items-center gap-3 py-3">
                     <button
@@ -108,7 +112,7 @@ export function RoomRow({
                       className="min-w-0 flex-1 text-left"
                     >
                       <div className="truncate text-sm font-medium text-foreground hover:underline">{s.name}</div>
-                      <div className="text-xs text-muted-foreground">{coverageSubLabel(cov)}</div>
+                      <div className="text-xs text-muted-foreground">{bal ? displaySubLabel(bal) : ""}</div>
                     </button>
                     <div className="flex items-center gap-2 text-right">
                       <div>
@@ -116,13 +120,16 @@ export function RoomRow({
                           Balance{" "}
                           <span className={cn(
                             "font-semibold",
-                            s.balance > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground",
+                            (bal?.balanceDue ?? 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground",
                           )}>
-                            {money(s.balance)}
+                            {bal && bal.balanceDue > 0 ? money(bal.balanceDue) : "—"}
                           </span>
+                          {bal && balanceNote(bal) && (
+                            <span className="ml-1 text-[11px] text-muted-foreground/80">· {balanceNote(bal)}</span>
+                          )}
                         </div>
                         <div className="mt-1">
-                          <CoverageStatusBadge coverage={cov} />
+                          <DisplayStatusBadge row={bal} />
                         </div>
                       </div>
                       <Button

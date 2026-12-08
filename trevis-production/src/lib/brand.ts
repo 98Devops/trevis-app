@@ -15,6 +15,15 @@
 export const BRAND_NAME: string =
   (import.meta.env.VITE_BRAND_NAME as string | undefined)?.trim() || "PropNest";
 
+/**
+ * The legal/business name printed on documents a tenant may be handed
+ * (statements, records). Trevis's deploy sets VITE_BUSINESS_NAME="Emerald
+ * Campuses" — the app stays "Trevis", the paper carries the business.
+ * Defaults to the brand name so the demo needs no extra config.
+ */
+export const BUSINESS_NAME: string =
+  (import.meta.env.VITE_BUSINESS_NAME as string | undefined)?.trim() || BRAND_NAME;
+
 export type Vertical = "student" | "tenant";
 
 /** "student" relabels occupant → Student/Students; anything else stays Tenant. */

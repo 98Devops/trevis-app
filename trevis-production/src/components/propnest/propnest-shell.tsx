@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { motion, useReducedMotion } from "framer-motion";
 import { AppShell } from "@/components/app-shell";
 import { NavProvider, useNav, type ScreenKey } from "@/lib/propnest-nav";
 import { PropNestDashboard } from "./propnest-dashboard";
@@ -16,6 +17,8 @@ import { Loader2Icon } from "lucide-react";
 import { useAuth } from "@/parts/p1_imports_context.jsx";
 import { LoginScreen } from "./login-screen";
 import { isConfigured } from "@/lib/supabase";
+import { HouseScopeProvider } from "@/components/glass/house-scope";
+import { RoomBackdrop } from "@/components/glass/room-backdrop";
 
 type AuthCtx = {
   user: { id?: string; email?: string; role?: string } | null;
@@ -33,16 +36,7 @@ function readHashScreen(): ScreenKey {
   return (VALID_SCREENS as string[]).includes(raw) ? raw : "dashboard";
 }
 
-function ScreenSwitcher() {
-  const { screen, setScreen } = useNav();
-
-  useEffect(() => {
-    const sync = () => setScreen(readHashScreen());
-    sync();
-    window.addEventListener("hashchange", sync);
-    return () => window.removeEventListener("hashchange", sync);
-  }, [setScreen]);
-
+function CurrentScreen({ screen }: { screen: ScreenKey }) {
   switch (screen) {
     case "dashboard":  return <PropNestDashboard />;
     case "properties": return <Properties />;
@@ -53,6 +47,36 @@ function ScreenSwitcher() {
     case "settings":   return <Settings />;
     default:           return <PropNestDashboard />;
   }
+}
+
+function ScreenSwitcher() {
+  const { screen, setScreen } = useNav();
+  const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    const sync = () => setScreen(readHashScreen());
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, [setScreen]);
+
+  // The main pane scrolls, not the page — start each screen at its top.
+  useEffect(() => {
+    document.getElementById("app-scroll")?.scrollTo?.({ top: 0 });
+  }, [screen]);
+
+  // One quiet fade as a screen arrives; nothing else moves on its own.
+  return (
+    <motion.div
+      key={screen}
+      className="flex min-h-full flex-1 flex-col"
+      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.2, 0.7, 0.2, 1] }}
+    >
+      <CurrentScreen screen={screen} />
+    </motion.div>
+  );
 }
 
 export function PropNestShell() {
@@ -68,10 +92,11 @@ export function PropNestShell() {
 
   if (auth.loading) {
     return (
-      <div className="bg-page-gradient flex min-h-screen items-center justify-center">
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <Loader2Icon className="size-5 animate-spin text-brand-blue" />
-          <span className="text-sm font-medium">Loading PropNest…</span>
+      <div className="relative flex min-h-svh items-center justify-center">
+        <RoomBackdrop />
+        <div className="glass-sheet relative flex items-center gap-3 !rounded-full px-5 py-3 text-muted-foreground">
+          <Loader2Icon className="size-4 animate-spin" />
+          <span className="text-sm font-light">Opening your houses…</span>
         </div>
       </div>
     );
@@ -84,14 +109,14 @@ export function PropNestShell() {
   return (
     <CoverageProvider>
       <NavProvider initial={readHashScreen()}>
-        <AppShell>
-          <div className="bg-page-gradient -m-4 min-h-[calc(100vh-3.5rem)] p-4 md:-m-6 md:p-6">
+        <HouseScopeProvider>
+          <AppShell>
             <CoverageErrorBanner />
             <ScreenSwitcher />
-          </div>
-          {/* Shell-level drawer — any screen can call openTenant(id) */}
-          <TenantProfileDrawer />
-        </AppShell>
+            {/* Shell-level drawer — any screen can call openTenant(id) */}
+            <TenantProfileDrawer />
+          </AppShell>
+        </HouseScopeProvider>
       </NavProvider>
     </CoverageProvider>
   );

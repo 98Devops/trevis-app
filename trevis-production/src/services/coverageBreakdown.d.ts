@@ -38,6 +38,17 @@ export interface CoverageBreakdownResult {
 }
 
 export function buildCoverageBreakdown(
-  payments: Array<{ amount: number | string; payment_date: string | Date }>,
+  payments: Array<{
+    amount: number | string;
+    payment_date: string | Date;
+    // Engine-stamped coverage period (preferred when present — matches
+    // coverage_end by construction, honouring settlement anchoring).
+    coverStart?: string | null;
+    coverEnd?: string | null;
+    coverDays?: number | null;
+    coverage_start_date?: string | null;
+    coverage_end_date?: string | null;
+    days_covered?: number | null;
+  }>,
   monthlyRent: number,
 ): CoverageBreakdownResult;

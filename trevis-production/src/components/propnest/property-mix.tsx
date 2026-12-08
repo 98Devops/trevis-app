@@ -20,7 +20,7 @@ export function PropertyMix() {
             No properties yet.
           </div>
         ) : properties.map((p) => {
-          const pct = p.expected > 0 ? Math.round((p.collected / p.expected) * 100) : 0;
+          const pct = p.collectionRate;
           const widthPct = Math.round((p.expected / max) * 100);
           return (
             <button

@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Building2Icon, AlertCircleIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { moneyCompact } from "./fmt";
@@ -18,9 +19,7 @@ export function PropertyCard({
   attentionCount?: number;
   onClick?: () => void;
 }) {
-  const pct = property.expected > 0
-    ? Math.round((property.collected / property.expected) * 100)
-    : 0;
+  const pct = property.collectionRate;
   const occPct = property.totalBeds > 0
     ? Math.round((property.students / property.totalBeds) * 100)
     : 0;
@@ -30,23 +29,17 @@ export function PropertyCard({
       type="button"
       onClick={onClick}
       className={cn(
-        "group relative flex flex-col overflow-hidden rounded-xl border bg-card text-left shadow-sm transition-all",
-        "hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "glass-card glass-tilt tone-scope group flex flex-col text-left",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
       )}
+      // The card is in its house's colour: icon, collection bar, hover.
+      style={{ ...(property.color ? { "--tone": property.color } : null), "--wash": "5%" } as CSSProperties}
     >
-      {/* Brand stripe tinted by the property's own accent */}
-      <div
-        aria-hidden
-        className="absolute inset-x-0 top-0 h-[3px]"
-        style={{ background: `linear-gradient(90deg, ${property.color} 0%, var(--brand-purple) 100%)` }}
-      />
-
       <div className="space-y-4 p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
             <div
-              className="flex size-10 shrink-0 items-center justify-center rounded-lg"
-              style={{ background: `${property.color}1a`, color: property.color }}
+              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-glow-soft text-glow-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--glow-ink)_40%,transparent)]"
               aria-hidden
             >
               <Building2Icon className="size-5" />
@@ -106,7 +99,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
 function ProgressLine({
   label, pct, right, tone,
 }: { label: string; pct: number; right: React.ReactNode; tone: "gradient" | "success" }) {
-  const bar = tone === "gradient" ? "bg-brand-gradient" : "bg-emerald-500";
+  const bar = tone === "gradient" ? "bg-brand-gradient" : "bg-foreground/70";
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-xs">

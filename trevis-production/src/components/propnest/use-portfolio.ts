@@ -2,6 +2,7 @@ import { useMemo } from "react";
 // Engine modules (brief §3) — JS-typed, consumed without modification.
 import { useData } from "@/parts/p1_imports_context.jsx";
 import { buildProps } from "@/parts/p2_helpers.jsx";
+import { collectLedger, monthlyTotals, receivedInMonth, monthKey } from "@/services/incomeLedger.js";
 
 // Coverage now flows through the shared CoverageProvider (one fetch for the whole
 // tree) — re-exported here so existing `import { usePortfolioCoverage } from "./use-portfolio"`
@@ -13,11 +14,25 @@ export type PortfolioRow = {
   name: string;
   location: string;
   color: string;
+  /** ALL money received this month — current tenants plus tenants who have since left. */
   collected: number;
+  /** The part of `collected` that came from tenants who have since left. */
+  collectedFormer: number;
+  /** 0..100 — what current tenants paid against what current tenants owe. */
+  collectionRate: number;
   expected: number;
   students: number;
   totalBeds: number;
   vacantBeds: number;
+  /** Tenants who have left (vacated, or their room was removed) — kept for the money they paid. */
+  formerTenants: Array<{
+    id: string;
+    name: string;
+    room: string;
+    dbStatus?: string | null;
+    checkOut?: string | null;
+    payHistory: Array<{ id: string; amount: number; date: string; method?: string; receipt?: string }>;
+  }>;
   overdue: Array<{
     id: string;
     name: string;
@@ -38,6 +53,8 @@ export type PortfolioRow = {
       paid: number;
       balance: number;
       status: string;
+      /** Persisted lifecycle status (ACTIVE/VACATED) — use for badges, not `status`. */
+      dbStatus?: string | null;
       date: string;
       notes?: string | null;
       phone?: string | null;
@@ -49,16 +66,21 @@ export type PortfolioRow = {
         method?: string;
         receipt?: string;
         notes?: string;
+        /** Engine-stamped covered period for this payment (the balance trace). */
+        coverStart?: string | null;
+        coverEnd?: string | null;
+        coverDays?: number | null;
       }>;
     }>;
   }>;
 };
 
 export type PortfolioTotals = {
-  collected: number;
+  collected: number;       // all money received this month, incl. from tenants who have since left
+  collectedFormer: number; // the part of `collected` from tenants who have since left
   expected: number;
   outstanding: number;
-  collectionRate: number;  // 0..100
+  collectionRate: number;  // 0..100 — current tenants' payments vs current tenants' rent
   occupancyRate: number;   // 0..100 (beds can't exceed 100% — over-capacity is tracked separately)
   occupiedBeds: number;    // physical beds in use = min(tenants, capacity), so always <= totalBeds
   totalBeds: number;
@@ -75,7 +97,10 @@ export type FlatTenant = {
   room: string;
   rent: number;
   paid: number;
-  balance: number;
+  // NOTE: no `balance` here on purpose. The tenant's balance is the engine's
+  // balanceOwed (via finance records / useTenantCoverageRow), NEVER the legacy
+  // calendar-month rent−paid. Keeping it off this shape stops it being wired
+  // back into a screen by accident.
   status: string;
   checkIn: string;
   phone?: string | null;
@@ -97,23 +122,50 @@ export type RecentPayment = {
   method?: string;
 };
 
+/** One payment in the income ledger (see services/incomeLedger.js). */
+export type LedgerEntry = {
+  id: string;
+  amount: number;
+  date: string;
+  method?: string;
+  receipt?: string;
+  studentId: string;
+  studentName: string;
+  property: string;
+  propertyId: string | null;
+  room: string;
+  /** True when the tenant has since left (vacated, or their room was removed). */
+  former: boolean;
+};
+
 /**
  * Adapter — turns the raw `useData()` rows into the shapes the PropNest
  * dashboard tiles want. Keeps engine reads in one place so each tile component
  * stays a pure presenter.
  */
 export function usePortfolio() {
-  const { properties: rawProps, loading } = useData() as unknown as { properties: unknown[]; loading: boolean };
+  const { properties: rawProps, unallocated, loading } = useData() as unknown as {
+    properties: unknown[]; unallocated?: unknown[]; loading: boolean;
+  };
 
   const properties = useMemo<PortfolioRow[]>(
     () => (rawProps.length ? buildProps(rawProps) : []),
     [rawProps],
   );
 
+  // Every payment ever received — including from tenants who have since been
+  // vacated or whose room was removed. Money-received figures read THIS, never
+  // the current-occupancy tree, so removing a tenant can't change past months.
+  const ledger = useMemo<LedgerEntry[]>(
+    () => collectLedger(properties, unallocated ?? []) as LedgerEntry[],
+    [properties, unallocated],
+  );
+
   const totals = useMemo<PortfolioTotals>(() => {
-    let collected = 0, expected = 0, totalBeds = 0, occupiedBeds = 0, activeStudents = 0;
+    let collected = 0, collectedFormer = 0, expected = 0, totalBeds = 0, occupiedBeds = 0, activeStudents = 0;
     for (const p of properties) {
       collected += p.collected;
+      collectedFormer += p.collectedFormer;
       expected += p.expected;
       totalBeds += p.totalBeds;
       activeStudents += p.students;
@@ -122,39 +174,33 @@ export function usePortfolio() {
       // vacant = min(tenants, capacity). Summing this keeps occupiedBeds <= totalBeds.
       occupiedBeds += p.totalBeds - p.vacantBeds;
     }
+    // Tenants whose room row no longer exists belong to no property, but what
+    // they paid this month was still received.
+    const roomless = receivedInMonth(ledger.filter((e) => e.propertyId === null), monthKey(new Date()));
+    collected += roomless;
+    collectedFormer += roomless;
+    // Rate and outstanding compare like with like: current tenants' payments
+    // against current tenants' rent.
+    const fromCurrent = collected - collectedFormer;
     return {
-      collected, expected,
-      outstanding: Math.max(0, expected - collected),
-      collectionRate: expected > 0 ? Math.round((collected / expected) * 100) : 0,
+      collected, collectedFormer, expected,
+      outstanding: Math.max(0, expected - fromCurrent),
+      collectionRate: expected > 0 ? Math.round((fromCurrent / expected) * 100) : 0,
       occupancyRate: totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0,
       occupiedBeds, totalBeds, activeStudents,
       overCapacity: Math.max(0, activeStudents - occupiedBeds),
     };
-  }, [properties]);
+  }, [properties, ledger]);
 
   const recentPayments = useMemo<RecentPayment[]>(() => {
-    const out: RecentPayment[] = [];
-    for (const p of properties) {
-      for (const r of p.rooms) {
-        for (const s of r.students) {
-          for (const pay of s.payHistory ?? []) {
-            if (!pay.date) continue;
-            out.push({
-              id: pay.id,
-              studentName: s.name,
-              property: p.name,
-              room: r.no,
-              amount: pay.amount,
-              date: pay.date,
-              method: pay.method,
-            });
-          }
-        }
-      }
-    }
-    out.sort((a, b) => b.date.localeCompare(a.date));
-    return out.slice(0, 6);
-  }, [properties]);
+    return [...ledger]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 6)
+      .map((e) => ({
+        id: e.id, studentName: e.studentName, property: e.property, room: e.room,
+        amount: e.amount, date: e.date, method: e.method,
+      }));
+  }, [ledger]);
 
   const allTenants = useMemo<FlatTenant[]>(() => {
     const out: FlatTenant[] = [];
@@ -171,7 +217,6 @@ export function usePortfolio() {
             room: r.no,
             rent: r.rent,
             paid: s.paid,
-            balance: s.balance,
             status: s.status,
             checkIn: s.date,
           });
@@ -182,33 +227,9 @@ export function usePortfolio() {
     return out;
   }, [properties]);
 
-  const monthlyTrend = useMemo<MonthlyPoint[]>(() => {
-    const map = new Map<string, number>();
-    for (const p of properties) {
-      for (const r of p.rooms) {
-        for (const s of r.students) {
-          for (const pay of s.payHistory ?? []) {
-            if (!pay.date) continue;
-            const key = pay.date.slice(0, 7); // YYYY-MM
-            map.set(key, (map.get(key) ?? 0) + Number(pay.amount || 0));
-          }
-        }
-      }
-    }
-    // Anchor to the last 12 months ending current month
-    const now = new Date();
-    const months: MonthlyPoint[] = [];
-    for (let i = 11; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      months.push({
-        key,
-        label: d.toLocaleString("en-US", { month: "short" }),
-        collected: map.get(key) ?? 0,
-      });
-    }
-    return months;
-  }, [properties]);
+  // Received per month, last 12 months ending this month — from the ledger, so
+  // a month's figure never changes when a tenant is vacated or a room removed.
+  const monthlyTrend = useMemo<MonthlyPoint[]>(() => monthlyTotals(ledger), [ledger]);
 
   /**
    * Locate a tenant + their property + room in one walk. Returns the full
@@ -226,5 +247,5 @@ export function usePortfolio() {
     return null;
   };
 
-  return { properties, totals, recentPayments, allTenants, monthlyTrend, findTenant, loading };
+  return { properties, totals, recentPayments, allTenants, monthlyTrend, ledger, findTenant, loading };
 }

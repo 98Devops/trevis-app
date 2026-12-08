@@ -38,11 +38,16 @@ export const COVERAGE_STATUS = Object.freeze({
   EXCLUDED: 'EXCLUDED',           // non-ACTIVE student — not in metrics
 });
 
-/** Coverage statuses that need owner attention (Dashboard "Attention", reminders). */
+/**
+ * Coverage statuses that need owner attention. Owner rule (2026-07-24): a tenant
+ * still comfortably covered is treated like a fully-paid student — only coverage
+ * that has EXPIRED or expires TODAY needs chasing. Expiring-soon (1–7 days) is
+ * informational (shown in the coverage strip), not "attention". Partial payers
+ * who are still covered are NOT attention — their balance is tracked separately.
+ */
 export const ATTENTION_COVERAGE_STATUSES = Object.freeze([
   COVERAGE_STATUS.OVERDUE,
   COVERAGE_STATUS.DUE_TODAY,
-  COVERAGE_STATUS.EXPIRING_SOON,
 ]);
 
 /** Coverage statuses considered "covered" for room coverage-rate math. */
@@ -55,11 +60,44 @@ export const COVERED_STATUSES = Object.freeze([
 /** Days-remaining boundary between EXPIRING_SOON and CURRENT. */
 export const EXPIRING_THRESHOLD_DAYS = 7;
 
-/** Coverage status filter chips for the Finances page. */
+/**
+ * 3) DISPLAY STATUS — the ONE manager-facing status shown in the UI. Coverage
+ *    status answers "has the paid-up date passed?" and balanceOwed answers "is
+ *    the month fully paid?" — showing both raw caused contradictions ("Current"
+ *    next to red money). Display status merges them with a strict priority so
+ *    every ACTIVE tenant gets EXACTLY ONE, and statuses partition cleanly:
+ *
+ *      OVERDUE       — paid-up date has passed (or never paid). Overdue accrual;
+ *                      may also carry a partial shortfall (both shown in balance).
+ *      DUE_TODAY     — paid-up date is today
+ *      EXPIRING_SOON — covered; runway ends within 7 days
+ *      PARTIAL       — covered and on time, but the current rent month is short
+ *                      (partialShortAmount > 0) — owes the remainder
+ *      PAID_UP       — covered and the month is fully paid
+ *
+ *    Computed by displayStatusFor() in dashboardAttention.js. Never stored.
+ *    NOTE: the badge is not the Partial FILTER — a tenant short on the month is
+ *    caught by the Partial filter even when the badge reads Overdue.
+ */
+export const DISPLAY_STATUS = Object.freeze({
+  OVERDUE: 'OVERDUE',
+  DUE_TODAY: 'DUE_TODAY',
+  PARTIAL: 'PARTIAL',
+  EXPIRING_SOON: 'EXPIRING_SOON',
+  PAID_UP: 'PAID_UP',
+});
+
+/**
+ * Filter chips for the Finances/Tenants pages. Overdue and Partial are the two
+ * ways to owe, each its own lens: OVERDUE matches the badge (coverage lapsed);
+ * PARTIAL is money-based (partialShortAmount > 0) and catches under-payers even
+ * when also overdue. The other three match the badge. (No 'OWING' chip.)
+ */
 export const FINANCE_STATUS_FILTERS = Object.freeze([
   'ALL',
-  COVERAGE_STATUS.CURRENT,
-  COVERAGE_STATUS.EXPIRING_SOON,
-  COVERAGE_STATUS.DUE_TODAY,
-  COVERAGE_STATUS.OVERDUE,
+  DISPLAY_STATUS.OVERDUE,
+  DISPLAY_STATUS.DUE_TODAY,
+  DISPLAY_STATUS.PARTIAL,
+  DISPLAY_STATUS.EXPIRING_SOON,
+  DISPLAY_STATUS.PAID_UP,
 ]);

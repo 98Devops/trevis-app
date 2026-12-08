@@ -7,7 +7,8 @@ import { RoomRow } from "./room-row";
 import { Panel } from "./panel";
 import { StatCard } from "./stat-card";
 import { DeltaPill } from "./delta-pill";
-import { usePortfolioCoverage, usePortfolioAttention, type PortfolioRow } from "./use-portfolio";
+import { usePortfolioCoverage, usePortfolioAttention, usePortfolioFinance, type PortfolioRow } from "./use-portfolio";
+import type { AttentionRow } from "./coverage-context";
 import { RecordPaymentSheet } from "./modals/record-payment-sheet";
 import { AddTenantSheet } from "./modals/add-tenant-sheet";
 import { AddRoomSheet } from "./modals/add-room-sheet";
@@ -32,6 +33,13 @@ export function PropertyDetail({
   const { coverageMap, loading: coverageLoading, refresh: refreshCoverage } = usePortfolioCoverage();
   const { refresh: refreshData } = useData() as unknown as { refresh: () => void };
   const { rows: attentionRows } = usePortfolioAttention();
+  // Engine balances (balanceOwed via finance records) keyed by tenant — the
+  // SAME numbers the Tenants/Finance pages show, so room rows can't disagree.
+  const { records: financeRecords } = usePortfolioFinance();
+  const balanceMap = useMemo(
+    () => new Map<string, AttentionRow>(financeRecords.map((r) => [r.id, r])),
+    [financeRecords],
+  );
   const labels = useLabels();
   const auth = useAuth() as unknown as { user?: { role?: string } | null } | null;
   const role = auth?.user?.role?.toUpperCase();
@@ -40,16 +48,16 @@ export function PropertyDetail({
   const exportCsv = () => {
     const headers = [
       labels.property, labels.unit, labels.occupant, "Phone", "National ID",
-      "Status", "Coverage", "Rent", "Paid (month)", "Balance", "Check-in", "Notes",
+      "Status", "Paid until", "Rent", "Paid (month)", "Balance owed", "Check-in", "Notes",
     ] as const;
     const rows: Array<readonly unknown[]> = [];
     for (const r of property.rooms) {
       for (const s of r.students) {
         if (s.status === "VACANT" || s.status === "VACATED") continue;
-        const cov = coverageMap.get(s.id);
+        const bal = balanceMap.get(s.id);
         rows.push([
           property.name, r.no, s.name, s.phone ?? "", s.idNumber ?? "",
-          s.status, cov?.status ?? "EXCLUDED", r.rent, s.paid, s.balance,
+          bal?.displayStatus ?? "—", bal?.paidUntil ?? "", r.rent, s.paid, bal?.balanceDue ?? 0,
           s.date && s.date !== "—" ? s.date : "", s.notes ?? "",
         ]);
       }
@@ -72,16 +80,14 @@ export function PropertyDetail({
     );
   }, [property.rooms, search]);
 
-  const collectionPct = property.expected > 0
-    ? Math.round((property.collected / property.expected) * 100)
-    : 0;
+  const collectionPct = property.collectionRate;
   const occPct = property.totalBeds > 0
     ? Math.round((property.students / property.totalBeds) * 100)
     : 0;
   // Coverage-derived attention for THIS property (matches dashboard / finance).
   const propAttention = attentionRows.filter((r) => r.property === property.name);
   const attentionCount = propAttention.length;
-  const attentionOutstanding = propAttention.reduce((s, r) => s + r.outstanding, 0);
+  const attentionOwed = propAttention.reduce((s, r) => s + r.balanceDue, 0);
 
   return (
     <div className="space-y-6">
@@ -163,7 +169,11 @@ export function PropertyDetail({
           label="Collected"
           value={moneyCompact(property.collected)}
           delta={<DeltaPill tone={collectionPct >= 90 ? "positive" : collectionPct >= 70 ? "neutral" : "negative"}>{collectionPct}%</DeltaPill>}
-          caption={`of ${moneyCompact(property.expected)} expected`}
+          caption={
+            property.collectedFormer > 0
+              ? `of ${moneyCompact(property.expected)} expected · incl. ${moneyCompact(property.collectedFormer)} from former tenants`
+              : `of ${moneyCompact(property.expected)} expected`
+          }
           progress={collectionPct}
         />
         <StatCard
@@ -188,7 +198,7 @@ export function PropertyDetail({
           delta={attentionCount > 0
             ? <DeltaPill tone="negative">need follow-up</DeltaPill>
             : <DeltaPill tone="positive">all clear</DeltaPill>}
-          caption={attentionCount === 0 ? "Coverage up to date" : `${money(attentionOutstanding)} outstanding`}
+          caption={attentionCount === 0 ? "Coverage up to date" : `${money(attentionOwed)} owed`}
         />
       </section>
 
@@ -219,7 +229,7 @@ export function PropertyDetail({
           ) : (
             <div className="space-y-2">
               {filteredRooms.map((room) => (
-                <RoomRow key={room.id} room={room} coverageMap={coverageMap} isAdmin={isAdmin} />
+                <RoomRow key={room.id} room={room} coverageMap={coverageMap} balanceMap={balanceMap} isAdmin={isAdmin} />
               ))}
             </div>
           )}

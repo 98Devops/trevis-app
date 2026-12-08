@@ -1,0 +1,27 @@
+# Files that "npm run demo:sync" must NOT overwrite with production's copy,
+# because the demo has its own design for them. One path per line.
+#
+# Everything else under src/ still comes from production, and takes the glass
+# look automatically through the theme in src/index.css.
+
+# The theme: colours, glass material, type, and the rules that restyle
+# production's screens without touching them.
+src/index.css
+
+# The frame: room photo, side rail, top bar, main pane.
+src/components/app-shell.tsx
+src/components/app-sidebar.tsx
+src/components/app-header.tsx
+src/components/nav-group.tsx
+src/components/nav-user.tsx
+src/components/propnest/propnest-shell.tsx
+
+# The dashboard (this month's rent, coverage panes, house cards, house switcher).
+src/components/propnest/propnest-dashboard.tsx
+
+# Shared pieces every screen is built from.
+src/components/ui/button.tsx
+src/components/propnest/panel.tsx
+src/components/propnest/stat-card.tsx
+src/components/propnest/property-card.tsx
+src/components/propnest/monthly-trend.tsx

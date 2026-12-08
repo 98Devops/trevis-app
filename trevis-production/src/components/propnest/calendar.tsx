@@ -9,7 +9,7 @@ import { money } from "./fmt";
 import { cn } from "@/lib/utils";
 import { useNav } from "@/lib/propnest-nav";
 
-type PaymentEvent = { id: string; studentId: string; tenant: string; amount: number; method?: string; property: string; room: string };
+type PaymentEvent = { id: string; studentId: string; tenant: string; amount: number; method?: string; property: string; room: string; former?: boolean };
 type ExpiryEvent = { studentId: string; tenant: string; property: string; room: string; status: string };
 type CheckinEvent = { studentId: string; tenant: string; property: string; room: string };
 
@@ -34,7 +34,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function CalendarScreen() {
-  const { properties } = usePortfolio();
+  const { properties, ledger } = usePortfolio();
   const { coverageMap, students } = usePortfolioCoverage();
   const { openTenant } = useNav();
 
@@ -87,6 +87,15 @@ export function CalendarScreen() {
         }
       }
     }
+    // Money received on a day includes payments from tenants who have since
+    // left — a day's takings must not shrink when someone moves out.
+    for (const e of ledger) {
+      if (!e.former) continue;
+      ensure(e.date.slice(0, 10)).payments.push({
+        id: e.id, studentId: e.studentId, tenant: e.studentName, amount: e.amount, method: e.method,
+        property: e.property, room: e.room, former: true,
+      });
+    }
     const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
     const last  = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0);
     return {
@@ -95,7 +104,7 @@ export function CalendarScreen() {
       firstWeekday: first.getDay(),
       daysInMonth: last.getDate(),
     };
-  }, [properties, coverageInfo, cursor]);
+  }, [properties, ledger, coverageInfo, cursor]);
 
   const todayISO = ymd(new Date());
   const cells: Array<{ date: Date | null; iso: string; events?: DayEvents }> = [];
@@ -283,8 +292,8 @@ export function CalendarScreen() {
                     extra={money(selectedEvents.payments.reduce((s, p) => s + (p.amount || 0), 0))}
                   >
                     {selectedEvents.payments.map((p) => (
-                      <DayRow key={`p-${p.id}`} onClick={() => openTenantFromCalendar(p.studentId)}
-                        title={p.tenant} subtitle={`${p.property} · ${p.room}`}
+                      <DayRow key={`p-${p.id}`} onClick={p.former ? undefined : () => openTenantFromCalendar(p.studentId)}
+                        title={p.tenant} subtitle={p.former ? `${p.property} · ${p.room} · former tenant` : `${p.property} · ${p.room}`}
                         right={<span className="tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">{money(p.amount)}</span>}
                         rightSub={p.method} />
                     ))}
@@ -344,14 +353,17 @@ function DaySection({ icon, title, tone, count, extra, children }: {
 }
 
 function DayRow({ title, subtitle, right, rightSub, onClick }: {
-  title: string; subtitle: string; right?: React.ReactNode; rightSub?: string; onClick: () => void;
+  title: string; subtitle: string; right?: React.ReactNode; rightSub?: string;
+  /** Omitted for rows with no profile to open (a tenant who has since left). */
+  onClick?: () => void;
 }) {
   return (
     <li>
       <button
         type="button"
         onClick={onClick}
-        className="flex w-full items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-3 text-left transition-colors hover:bg-accent"
+        disabled={!onClick}
+        className="flex w-full items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-3 text-left transition-colors enabled:hover:bg-accent"
       >
         <div className="min-w-0">
           <div className="truncate text-sm font-medium text-foreground">{title}</div>

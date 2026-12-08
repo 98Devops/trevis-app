@@ -13,15 +13,25 @@ import {
 } from "@/components/ui/table";
 import {
   PlusIcon, UserMinusIcon, ExternalLinkIcon, PhoneIcon, IdCardIcon, CalendarIcon, BedSingleIcon, BuildingIcon,
-  UserIcon, StickyNoteIcon, ArrowRightLeftIcon,
+  UserIcon, StickyNoteIcon, ArrowRightLeftIcon, FileDownIcon,
 } from "lucide-react";
 import { useNav } from "@/lib/propnest-nav";
 import { useLabels } from "@/lib/vertical-labels";
 // Engine modules (brief §3) — consumed without modification.
 import { useAuth, useData } from "@/parts/p1_imports_context.jsx";
-import { updateStudent } from "@/services/studentService.js";
+import { updateStudent, getStudentById } from "@/services/studentService.js";
+import { recordPaymentWithCoverage } from "@/services/coverageDatabaseService.js";
+import { getTransferHistory } from "@/services/transferService.js";
+import { buildCoverageBreakdown } from "@/services/coverageBreakdown.js";
+import { buildTenantRecord } from "@/services/tenantRecord.js";
+import { toast } from "sonner";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { usePortfolio, usePortfolioCoverage } from "../use-portfolio";
-import { CoverageStatusBadge, coverageSubLabel } from "../coverage";
+import { useTenantCoverageRow } from "../coverage-context";
+import { DisplayStatusBadge, coverageSubLabel } from "../coverage";
 import { CoverageBreakdown } from "../coverage-breakdown";
 import { EditableField } from "../editable-field";
 import { money, formatDate } from "../fmt";
@@ -42,7 +52,7 @@ export function TenantProfileDrawer() {
     refresh: () => void;
   };
   const labels = useLabels();
-  const auth = useAuth() as unknown as { user?: { role?: string } | null } | null;
+  const auth = useAuth() as unknown as { user?: { role?: string; id?: string; email?: string } | null } | null;
   const isAdmin = auth?.user?.role?.toUpperCase() === "ADMIN";
   const { refresh: refreshData } = useData() as unknown as { refresh: () => void };
 
@@ -62,6 +72,40 @@ export function TenantProfileDrawer() {
   const [payOpen, setPayOpen] = useState(false);
   const [vacateOpen, setVacateOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  // One-click clear: the partial line whose balance is being marked paid (records
+  // the exact remainder against that month via R11, then recomputes everything).
+  const [clearTarget, setClearTarget] = useState<{ paymentId: string; amount: number; label: string } | null>(null);
+  const [clearing, setClearing] = useState(false);
+  // Download record: guards against a double tap while the two fetches run.
+  const [exporting, setExporting] = useState(false);
+
+  const doClear = async () => {
+    if (!clearTarget || !selectedTenantId) return;
+    setClearing(true);
+    try {
+      const res = (await recordPaymentWithCoverage({
+        studentId: selectedTenantId,
+        amount: clearTarget.amount,
+        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentMethod: "Cash",
+        receiptNumber: null,
+        notes: `Balance cleared for ${clearTarget.label}`,
+        recordedBy: auth?.user?.id ?? null,
+        settlesPaymentId: clearTarget.paymentId,
+      } as unknown as Parameters<typeof recordPaymentWithCoverage>[0])) as { rebuildError?: unknown };
+      refreshData();
+      refreshCoverage();
+      toast[res?.rebuildError ? "warning" : "success"](
+        res?.rebuildError ? "Cleared · coverage may be stale" : "Balance cleared",
+        { description: res?.rebuildError ? "Run Repair Coverage from Settings." : `${money(clearTarget.amount)} recorded for ${clearTarget.label}` },
+      );
+    } catch (err) {
+      toast.error("Couldn't clear balance", { description: err instanceof Error ? err.message : "Unknown error" });
+    } finally {
+      setClearing(false);
+      setClearTarget(null);
+    }
+  };
 
   const found = findTenant(selectedTenantId);
   const open = !!selectedTenantId;
@@ -71,6 +115,71 @@ export function TenantProfileDrawer() {
     const list = found?.tenant.payHistory ?? [];
     return [...list].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   }, [found]);
+
+  // Engine-derived balance (balanceOwed via the shared coverage store) — the
+  // same number the Attention list, Finance ledger, and payment sheet show.
+  const covRow = useTenantCoverageRow(selectedTenantId);
+
+  // Partial balances by month — the tracked money owed from short payments, read
+  // DIRECTLY from the coverage engine's per-cycle shortfalls (no monthly_obligations,
+  // no month_year). Labels are the cycle date range, so a June→Aug tenant can never
+  // show a phantom "May". Empty under the legacy coverage flag.
+  const openBalances = useMemo(() => (covRow?.cycles ?? []).filter((c) => c.shortfall > 0), [covRow]);
+
+  // Tenant record & statement of account — the downloadable proof document.
+  // Fetches the raw student row (check-out, emergency contact, created_at — not
+  // in the portfolio shape) and the transfer trail, then assembles the model
+  // from the SAME engine outputs the drawer displays (covRow, breakdown) so the
+  // paper can never disagree with the screen. Works for vacated tenants too.
+  const downloadRecord = async () => {
+    if (!found || !selectedTenantId || exporting) return;
+    setExporting(true);
+    try {
+      // The PDF library is loaded only now, so the app bundle stays small.
+      const [{ downloadTenantRecordPdf }, { data: studentRow, error: studentErr }, { data: transfers, error: transferErr }] = await Promise.all([
+        import("@/lib/tenantRecordPdf"),
+        getStudentById(selectedTenantId) as Promise<{ data: Record<string, unknown> | null; error: { message: string } | null }>,
+        getTransferHistory(selectedTenantId) as Promise<{ data: unknown[]; error: { message: string } | null }>,
+      ]);
+      if (studentErr) throw new Error(studentErr.message);
+      if (transferErr) {
+        // The statement is still worth having without the transfer trail.
+        toast.warning("Transfer history unavailable", { description: transferErr.message });
+      }
+      const { tenant: t, property: prop, room: rm } = found;
+      const history = (t.payHistory ?? []).filter((p) => p.date);
+      const breakdown = buildCoverageBreakdown(
+        history.map((p) => ({
+          amount: p.amount, payment_date: p.date,
+          coverStart: p.coverStart ?? null, coverEnd: p.coverEnd ?? null, coverDays: p.coverDays ?? null,
+        })),
+        rm.rent,
+      );
+      const record = buildTenantRecord({
+        student: studentRow ?? {
+          id: t.id, full_name: t.name, phone: t.phone, national_id: t.idNumber,
+          status: t.dbStatus, check_in_date: t.date !== "—" ? t.date : null, notes: t.notes,
+        },
+        property: { name: prop.name },
+        room: { no: rm.no, rent: rm.rent },
+        payHistory: history,
+        transfers: (transfers ?? []) as Parameters<typeof buildTenantRecord>[0]["transfers"],
+        coverageRow: covRow as unknown as Record<string, unknown> | null,
+        breakdown,
+        generatedBy: auth?.user?.email ?? null,
+      });
+      // A real PDF file, downloaded exactly like the CSV reports — no print
+      // dialog, no pop-up tab, so Android, iPhone/iPad and desktop all behave.
+      const filename = downloadTenantRecordPdf(record);
+      toast.success("Record PDF downloaded", {
+        description: `${filename} · ${record.totals.count} payment${record.totals.count === 1 ? "" : "s"} · ${record.residence.stays.length} stay${record.residence.stays.length === 1 ? "" : "s"}`,
+      });
+    } catch (err) {
+      toast.error("Couldn't build the record", { description: err instanceof Error ? err.message : "Unknown error" });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   if (!found) {
     // Drawer still mounted (closed) so transitions feel right when the id arrives.
@@ -102,8 +211,12 @@ export function TenantProfileDrawer() {
           <SheetHeader className="border-b">
             <SheetTitle className="flex flex-wrap items-center gap-2">
               <span className="text-brand-gradient text-xl font-bold">{tenant.name}</span>
-              <Badge variant={isActive ? "secondary" : "outline"}>{tenant.status?.toLowerCase()}</Badge>
-              <CoverageStatusBadge coverage={cov} />
+              {/* Lifecycle (DB) status — the legacy month-derived pill ("partial"/
+                  "paid") is retired; ONE money+time status lives in the badge. */}
+              {tenant.dbStatus && tenant.dbStatus !== "ACTIVE" && (
+                <Badge variant="outline">{tenant.dbStatus.toLowerCase()}</Badge>
+              )}
+              <DisplayStatusBadge row={covRow} />
             </SheetTitle>
             <SheetDescription className="flex flex-wrap items-center gap-1.5 text-xs">
               <BuildingIcon className="size-3.5" />
@@ -126,7 +239,20 @@ export function TenantProfileDrawer() {
           <div className="flex-1 overflow-y-auto">
             {/* KPI strip */}
             <section className="grid grid-cols-2 gap-3 border-b p-5">
-              <Kpi label="Balance" value={money(tenant.balance)} tone={tenant.balance > 0 ? "negative" : "neutral"} />
+              {/* balanceOwed (engine) = time overdue + grounded partial. ONE short
+                  sub-line (coverage-through date); the days KPI carries overdue. */}
+              <Kpi
+                label="Balance owed"
+                value={money(covRow?.balanceDue ?? 0)}
+                tone={(covRow?.balanceDue ?? 0) > 0 ? "negative" : "neutral"}
+                sub={
+                  covRow?.noCoverage
+                    ? (covRow.balanceDays > 0 ? `No payments yet · ${covRow.balanceDays} days owed` : "No payments yet")
+                    : covRow?.paidUntil
+                      ? `Paid until ${formatDate(covRow.paidUntil)}`
+                      : undefined
+                }
+              />
               <Kpi label="Paid this month" value={money(thisMonthPaid)} />
               <Kpi label="Paid all-time" value={money(totalPaid)} />
               <Kpi
@@ -187,6 +313,40 @@ export function TenantProfileDrawer() {
               storedCoverageEnd={selectedTenantId ? coverageMap.get(selectedTenantId)?.coverageEnd ?? null : null}
             />
 
+            {/* Partial balances by month — engine per-cycle shortfalls (the ONE
+                source; no monthly_obligations). Labelled by cycle date range. */}
+            {openBalances.length > 0 && (
+              <section className="border-b p-5">
+                <h3 className="mb-3 text-sm font-semibold text-foreground">Partial balances by month</h3>
+                <div className="space-y-2">
+                  {openBalances.map((m) => (
+                    <div key={m.cycleStart} className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+                      <div className="min-w-0">
+                        <span className="font-medium text-foreground">{m.rangeLabel}</span>
+                        <span className="ml-2 text-xs text-muted-foreground">paid {money(m.applied)} of {money(m.rent)}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                          {money(m.shortfall)}
+                        </span>
+                        {isActive && m.paymentId && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => setClearTarget({ paymentId: m.paymentId as string, amount: m.shortfall, label: m.rangeLabel })}
+                          >
+                            Clear
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">Tap Clear once the remainder is paid — the balance clears and coverage updates.</p>
+              </section>
+            )}
+
             {/* Payment history */}
             <section className="p-5">
               <h3 className="mb-3 flex items-center justify-between text-sm font-semibold text-foreground">
@@ -214,7 +374,17 @@ export function TenantProfileDrawer() {
                     <TableBody>
                       {sortedHistory.map((p) => (
                         <TableRow key={p.id} className="h-11">
-                          <TableCell className="ps-4 tabular-nums">{p.date ? formatDate(p.date) : "—"}</TableCell>
+                          <TableCell className="ps-4 tabular-nums">
+                            {p.date ? formatDate(p.date) : "—"}
+                            {/* Engine-stamped covered period — the manager's
+                                "$40 from 20 Jul – 1 Aug" line, automated. */}
+                            {p.coverStart && p.coverEnd && (
+                              <div className="text-[11px] text-muted-foreground">
+                                covers {formatDate(p.coverStart)} → {formatDate(p.coverEnd)}
+                                {p.coverDays ? ` · ${p.coverDays}d` : ""}
+                              </div>
+                            )}
+                          </TableCell>
                           <TableCell className="text-muted-foreground">{p.method ?? "—"}</TableCell>
                           <TableCell className="text-muted-foreground">{p.receipt ?? "—"}</TableCell>
                           <TableCell className="text-right tabular-nums font-semibold">{money(Number(p.amount))}</TableCell>
@@ -243,6 +413,17 @@ export function TenantProfileDrawer() {
               <ExternalLinkIcon /> Open property
             </Button>
             <div className="flex items-center gap-2">
+              {/* Available for active AND vacated tenants — a vacated tenant's
+                  record is exactly the one most likely to be needed as proof.
+                  Sits with the other actions, outlined, so it can't be missed. */}
+              <Button
+                variant="outline"
+                onClick={downloadRecord}
+                disabled={exporting}
+                title="Download this tenant's full record: details, where they have stayed, coverage and every payment"
+              >
+                <FileDownIcon /> {exporting ? "Building PDF…" : "Download PDF"}
+              </Button>
               {isAdmin && isActive && (
                 <Button variant="outline" onClick={() => setTransferOpen(true)}>
                   <ArrowRightLeftIcon /> Transfer
@@ -269,6 +450,24 @@ export function TenantProfileDrawer() {
         onOpenChange={setPayOpen}
         defaultStudentId={tenant.id}
       />
+
+      {/* One-click clear confirm — records the exact remainder against that month. */}
+      <AlertDialog open={!!clearTarget} onOpenChange={(o) => { if (!o && !clearing) setClearTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear this balance?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Records {clearTarget ? money(clearTarget.amount) : ""} as paid for {clearTarget?.label ?? "this month"} and recomputes coverage. The line disappears once the month reaches full rent.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={(e) => { e.preventDefault(); doClear(); }} disabled={clearing}>
+              {clearing ? "Clearing…" : "Mark as paid"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <VacateTenantDialog
         open={vacateOpen}
         onOpenChange={setVacateOpen}

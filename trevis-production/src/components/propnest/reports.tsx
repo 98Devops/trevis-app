@@ -26,11 +26,13 @@ export function Reports() {
       toast.info("Nothing to export", { description: "Add a property first." });
       return;
     }
-    const headers = ["Property", "Location", "Rooms", "Tenants", "Bed capacity", "Vacant", "Occupancy %", "Collected", "Expected", "Outstanding", "Rate %"] as const;
+    const headers = ["Property", "Location", "Rooms", "Tenants", "Bed capacity", "Vacant", "Occupancy %", "Collected", "Of which former tenants", "Expected", "Outstanding", "Rate %"] as const;
     const rows = properties.map((p) => {
-      const rate = p.expected > 0 ? Math.round((p.collected / p.expected) * 100) : 0;
       const occ = p.totalBeds > 0 ? Math.round(((p.totalBeds - p.vacantBeds) / p.totalBeds) * 100) : 0;
-      return [p.name, p.location, p.rooms.length, p.students, p.totalBeds, p.vacantBeds, occ, p.collected, p.expected, Math.max(0, p.expected - p.collected), rate];
+      // Outstanding and rate compare current tenants' payments with current
+      // tenants' rent; "Collected" is all money received, former tenants included.
+      const fromCurrent = p.collected - p.collectedFormer;
+      return [p.name, p.location, p.rooms.length, p.students, p.totalBeds, p.vacantBeds, occ, p.collected, p.collectedFormer, p.expected, Math.max(0, p.expected - fromCurrent), p.collectionRate];
     });
     downloadCsv(`PropNest_portfolio_${timestamp()}.csv`, headers, rows);
     toast.success("Portfolio CSV downloaded", { description: `${rows.length} propert${rows.length === 1 ? "y" : "ies"} exported.` });
@@ -66,7 +68,7 @@ export function Reports() {
           featured
           label="12-month collected"
           value={moneyCompact(total12mo)}
-          caption="Payments received, last 12 months"
+          caption="All payments received, last 12 months — former tenants included"
         />
         <StatCard
           label="This month"
@@ -120,7 +122,7 @@ export function Reports() {
           </TableHeader>
           <TableBody>
             {properties.map((p) => {
-              const pct = p.expected > 0 ? Math.round((p.collected / p.expected) * 100) : 0;
+              const pct = p.collectionRate;
               // Bed occupancy is capped at capacity (occupied = min(tenants, beds));
               // the "Tenants X/Y" column above reveals any over-capacity headcount.
               const occupiedBeds = p.totalBeds - p.vacantBeds;

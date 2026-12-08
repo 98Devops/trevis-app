@@ -1,36 +1,27 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Building2Icon, Loader2Icon, AlertTriangleIcon } from "lucide-react";
-// Engine modules (brief §3) — consumed without modification.
+import { ArrowUpRightIcon, Loader2Icon } from "lucide-react";
+import { RoomBackdrop } from "@/components/glass/room-backdrop";
 import { useAuth } from "@/parts/p1_imports_context.jsx";
-import { supabase, isConfigured as sbConfigured } from "@/lib/supabase";
 import { BRAND_NAME } from "@/lib/brand";
 
 type LoginResult = { data: unknown; error: { message: string } | null };
-type DemoUser = { email: string; password: string; role: string; full_name: string };
 
-const DEMO_USERS: DemoUser[] = [
-  { email: "admin@propnest.app", password: "admin1234", role: "ADMIN", full_name: "Admin" },
-  { email: "manager@propnest.app", password: "manager1234", role: "MANAGER", full_name: "Manager" },
-];
+// The demo has no accounts. Any "sign-in" opens the built-in sample portfolio
+// as this user (see src/demo/auth.js); the values are placeholders, not secrets.
+const DEMO_VISITOR = { email: "demo@propnest.app", password: "demo" };
 
 /**
- * PropNest-branded sign-in. Drop-in for the legacy LoginScreen: same `onLogin`
- * contract — called with a user object in demo mode, or (email, password)
- * returning { data, error } when Supabase is configured.
+ * The demo's welcome screen: one button, straight into the sample portfolio.
+ * Same props as production's LoginScreen so the shell uses it unchanged.
  */
 export function LoginScreen({
   onLogin,
-  isConfigured,
 }: {
-  onLogin: (emailOrUser: string | DemoUser, password?: string) => Promise<LoginResult> | void;
-  isConfigured: boolean;
+  onLogin: (email: string, password?: string) => Promise<LoginResult> | void;
+  isConfigured?: boolean;
 }) {
   const auth = useAuth() as unknown as { authError?: string } | null;
-  const [email, setEmail] = useState("");
-  const [pass, setPass] = useState("");
   const [err, setErr] = useState(auth?.authError ?? "");
   const [loading, setLoading] = useState(false);
 
@@ -38,107 +29,55 @@ export function LoginScreen({
     if (auth?.authError) setErr(auth.authError);
   }, [auth?.authError]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const enter = async () => {
     setLoading(true);
     setErr("");
-    if (!isConfigured) {
-      const u = DEMO_USERS.find((d) => d.email === email && d.password === pass);
-      if (u) onLogin(u);
-      else setErr("Invalid email or password");
+    const result = await onLogin(DEMO_VISITOR.email, DEMO_VISITOR.password);
+    if (result && result.error) {
+      setErr(result.error.message || "Couldn't open the demo. Reload the page and try again.");
       setLoading(false);
-      return;
     }
-    const result = await onLogin(email, pass);
-    if (result && result.error) setErr(result.error.message || "Invalid email or password");
-    setLoading(false);
-  };
-
-  const handleGoogleLogin = async () => {
-    if (!sbConfigured || !supabase) return;
-    setLoading(true);
-    setErr("");
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: window.location.origin },
-    });
-    if (error) { setErr(error.message); setLoading(false); }
   };
 
   return (
-    <div className="bg-page-gradient flex min-h-screen items-center justify-center p-4">
-      <div className="w-full max-w-sm rounded-2xl border bg-card/80 p-8 shadow-xl backdrop-blur-sm">
-        {/* Brand */}
-        <div className="mb-8 flex flex-col items-center text-center">
-          <span className="bg-brand-gradient mb-3 flex size-12 items-center justify-center rounded-xl text-white shadow-lg">
-            <Building2Icon className="size-6" />
+    <div className="relative flex min-h-svh items-end justify-start p-4 sm:items-center sm:p-10 lg:p-16">
+      <RoomBackdrop />
+      <main className="glass-sheet relative w-full max-w-[30rem] p-7 sm:p-10">
+        <div className="flex items-center gap-3">
+          <span aria-hidden className="glass-card flex size-9 items-center justify-center !rounded-[0.8rem]">
+            <svg viewBox="0 0 24 24" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.5 11.2 12 4l8.5 7.2" />
+              <path d="M5.75 9.6V19.5h12.5V9.6" />
+              <circle cx="12" cy="14.25" r="1.6" fill="var(--glow-ink)" stroke="none" />
+            </svg>
           </span>
-          <div className="text-2xl font-bold tracking-tight">
-            <span className="text-brand-gradient">{BRAND_NAME}</span>
-          </div>
-          <div className="mt-1 text-[11px] font-medium uppercase tracking-[0.15em] text-muted-foreground">
-            Property Manager
-          </div>
+          <span className="text-[1.3rem] font-medium tracking-[-0.03em] text-foreground">{BRAND_NAME}</span>
         </div>
 
-        {!isConfigured && (
-          <div className="mb-5 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
-            <AlertTriangleIcon className="size-3.5 shrink-0" />
-            Demo mode — connect Supabase for production
-          </div>
-        )}
-
-        {isConfigured && (
-          <>
-            <Button type="button" variant="outline" className="w-full" disabled={loading} onClick={handleGoogleLogin}>
-              <GoogleIcon /> Continue with Google
-            </Button>
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-border" />
-              <span className="text-xs text-muted-foreground">or sign in with email</span>
-              <div className="h-px flex-1 bg-border" />
-            </div>
-          </>
-        )}
-
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="login-email">Email</Label>
-            <Input id="login-email" type="email" autoComplete="email" placeholder="admin@propnest.app"
-              value={email} onChange={(e) => { setEmail(e.target.value); setErr(""); }} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="login-pass">Password</Label>
-            <Input id="login-pass" type="password" autoComplete="current-password" placeholder="••••••••"
-              value={pass} onChange={(e) => { setPass(e.target.value); setErr(""); }} />
-          </div>
-          {err && (
-            <div className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{err}</div>
-          )}
-          <Button type="submit" variant="gradient" className="mt-1 w-full" disabled={loading}>
-            {loading ? <Loader2Icon className="animate-spin" /> : null}
-            {loading ? "Signing in…" : "Sign In"}
-          </Button>
-        </form>
-
-        <p className="mt-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-          {isConfigured
-            ? `Staff access only — use your ${BRAND_NAME} credentials`
-            : "Demo: admin@propnest.app / admin1234"}
+        <h1 className="mt-10 text-[2.6rem] font-light leading-[1.04] tracking-[-0.04em] text-foreground sm:text-[3.1rem]">
+          Know who has paid, and until when.
+        </h1>
+        <p className="mt-5 max-w-[26rem] text-[15px] font-light leading-relaxed text-muted-foreground">
+          {BRAND_NAME} keeps rent, rooms and tenants for boarding houses in one place. This is a working copy
+          with four sample houses and a year of payments.
         </p>
-      </div>
-    </div>
-  );
-}
 
-function GoogleIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">
-      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-    </svg>
+        <Button type="button" variant="gradient" size="lg" className="mt-8 h-12 w-full text-[15px]" disabled={loading} onClick={enter}>
+          {loading ? <Loader2Icon className="animate-spin" /> : null}
+          {loading ? "Opening…" : "Explore the live demo"}
+          {loading ? null : <ArrowUpRightIcon className="size-4" />}
+        </Button>
+
+        {err && (
+          <div role="alert" className="mt-4 rounded-2xl bg-destructive/10 px-4 py-3 text-xs text-destructive">{err}</div>
+        )}
+
+        <p className="mt-5 text-xs font-light leading-relaxed text-muted-foreground">
+          No sign-up needed. Tenant names are invented. Record payments, add tenants, move rooms: whatever you
+          change stays in this browser and resets when you reload.
+        </p>
+      </main>
+    </div>
   );
 }
 

@@ -4,27 +4,14 @@ import { cn } from "@/lib/utils";
 type Props = {
   children: ReactNode;
   className?: string;
-  /** Render a thin gradient top-stripe (matches StatCard). */
+  /** Kept for callers that still pass it; the glass edge replaces the stripe. */
   stripe?: boolean;
 };
 
 /**
- * The big-tile container used by Dashboard sections (PropertyMix, Attention,
- * Activity). Same rounding/shadow language as StatCard so the whole grid
- * reads as one consistent surface set.
+ * The large pane used by every screen for tables and lists: glass resting on
+ * the main sheet, with the same refracting edge as the stat cards.
  */
-export function Panel({ children, className, stripe }: Props) {
-  return (
-    <div
-      className={cn(
-        "relative overflow-hidden rounded-xl border bg-card shadow-sm",
-        className,
-      )}
-    >
-      {stripe && (
-        <div aria-hidden className="bg-brand-gradient absolute inset-x-0 top-0 h-[3px]" />
-      )}
-      {children}
-    </div>
-  );
+export function Panel({ children, className }: Props) {
+  return <div className={cn("glass-card overflow-hidden", className)}>{children}</div>;
 }

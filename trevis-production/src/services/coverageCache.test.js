@@ -12,9 +12,17 @@
  */
 
 import { parseLocalDate, toLocalISO } from './dateUtil.js';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { processPayment } from './paymentProcessor.js';
 import { classifyStudent } from './statusClassifier.js';
+
+// PIN THE CLOCK. This suite mixes hardcoded July-2026 dates with classifyStudent
+// (which compares against "today") — every real day that passed re-aged the
+// fixtures until a status flipped (CURRENT → EXPIRING_SOON on 23 Jul, the third
+// such time-bomb). Freezing time at the suite's authoring date makes every
+// assertion deterministic forever; relative (new Date()) fixtures freeze too.
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-07-01T12:00:00')); });
+afterEach(() => { vi.useRealTimers(); });
 
 /**
  * Helper: Create ACTIVE student for classification tests
@@ -701,18 +709,24 @@ describe('BC-8: Coverage Cache Reliability', () => {
         status: 'ACTIVE'
       };
 
+      // Payments anchored to TODAY so the day-remaining classification below is
+      // stable regardless of the calendar (these were hardcoded 2026 dates — a
+      // time-bomb that failed once "today" moved past the coverage window).
+      const payDate = toLocalISO(new Date());
+
       // Original payment: $160
       const originalPayment = {
         amount: 160,
-        payment_date: '2026-07-01'
+        payment_date: payDate
       };
 
       const originalResult = processPayment(originalPayment, student);
 
-      // Calculate expected coverage days for $160
-      // Note: processPayment may round differently than Math.floor
+      // Calculate expected coverage days for $160 (amount-based, date-independent)
       expect(originalResult.coverageDays).toBe(44); // Actual result from processPayment
-      expect(originalResult.coverageEnd).toEqual(parseLocalDate('2026-08-13')); // Jul 1 + 44 days - 1
+      const expOrigEnd = parseLocalDate(new Date());
+      expOrigEnd.setDate(expOrigEnd.getDate() + 43); // today + 44 days - 1 (inclusive)
+      expect(originalResult.coverageEnd).toEqual(expOrigEnd);
 
       // Classify original coverage
       const originalClassification = classifyStudent(createActiveStudent(
@@ -727,14 +741,16 @@ describe('BC-8: Coverage Cache Reliability', () => {
       // EDIT payment amount: $160 → $130
       const editedPayment = {
         amount: 130,
-        payment_date: '2026-07-01'
+        payment_date: payDate
       };
 
       const editedResult = processPayment(editedPayment, student);
 
       // Calculate expected coverage days for $130
       expect(editedResult.coverageDays).toBe(35); // Actual result from processPayment
-      expect(editedResult.coverageEnd).toEqual(parseLocalDate('2026-08-04')); // Jul 1 + 35 days - 1
+      const expEditEnd = parseLocalDate(new Date());
+      expEditEnd.setDate(expEditEnd.getDate() + 34); // today + 35 days - 1 (inclusive)
+      expect(editedResult.coverageEnd).toEqual(expEditEnd);
 
       // Classify edited coverage
       const editedClassification = classifyStudent(createActiveStudent(

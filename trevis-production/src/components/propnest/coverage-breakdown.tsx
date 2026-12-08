@@ -6,7 +6,16 @@ import { money } from "./fmt";
 // Types come from its hand-written .d.ts contract (no more `as unknown as`).
 import { buildCoverageBreakdown, type CoverageBreakdownResult } from "@/services/coverageBreakdown.js";
 
-type PayHistoryItem = { amount: number | string; date?: string | null };
+type PayHistoryItem = {
+  amount: number | string;
+  date?: string | null;
+  // Engine-stamped coverage period (from rebuildStudentCoverage) — passed so the
+  // breakdown renders the engine's truth (honours settlement) instead of a
+  // divergent re-replay.
+  coverStart?: string | null;
+  coverEnd?: string | null;
+  coverDays?: number | null;
+};
 
 /**
  * Chain-aware coverage timeline (Trevis parity). Shows how each payment buys days
@@ -28,7 +37,13 @@ export function CoverageBreakdown({
     // Engine expects { amount, payment_date }; the drawer carries { amount, date }.
     const payments = (payHistory ?? [])
       .filter((p) => p.date)
-      .map((p) => ({ amount: p.amount, payment_date: p.date as string }));
+      .map((p) => ({
+        amount: p.amount,
+        payment_date: p.date as string,
+        coverStart: p.coverStart ?? null,
+        coverEnd: p.coverEnd ?? null,
+        coverDays: p.coverDays ?? null,
+      }));
     return buildCoverageBreakdown(payments, monthlyRent);
   }, [payHistory, monthlyRent]);
 

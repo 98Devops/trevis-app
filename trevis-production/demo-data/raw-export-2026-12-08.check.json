@@ -1,0 +1,78 @@
+{
+  "properties": 4,
+  "rooms": 59,
+  "students": 286,
+  "active": 133,
+  "vacated": 153,
+  "roomless": 25,
+  "payments": 1199,
+  "received": 156048,
+  "transfers": 40,
+  "obligations": {
+    "OVERDUE": 100,
+    "PARTIAL": 5,
+    "PAID": 42
+  },
+  "beds": 144,
+  "expectedRent": 17730,
+  "coverage": {
+    "overdue": 13,
+    "endsToday": 5,
+    "endsWithin7": 23,
+    "endsLater": 92
+  },
+  "byMonth": {
+    "2026-01": {
+      "payments": 32,
+      "received": 3930
+    },
+    "2026-02": {
+      "payments": 30,
+      "received": 3770
+    },
+    "2026-03": {
+      "payments": 10,
+      "received": 1260
+    },
+    "2026-04": {
+      "payments": 7,
+      "received": 830
+    },
+    "2026-05": {
+      "payments": 133,
+      "received": 18715
+    },
+    "2026-06": {
+      "payments": 144,
+      "received": 17969
+    },
+    "2026-07": {
+      "payments": 142,
+      "received": 18736
+    },
+    "2026-08": {
+      "payments": 151,
+      "received": 19535
+    },
+    "2026-09": {
+      "payments": 146,
+      "received": 19070
+    },
+    "2026-10": {
+      "payments": 145,
+      "received": 18900
+    },
+    "2026-11": {
+      "payments": 146,
+      "received": 18408
+    },
+    "2026-12": {
+      "payments": 50,
+      "received": 6035
+    },
+    "2027-01": {
+      "payments": 2,
+      "received": 280
+    }
+  }
+}

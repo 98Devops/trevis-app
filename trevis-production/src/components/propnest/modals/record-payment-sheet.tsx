@@ -23,10 +23,11 @@ import { Loader2Icon } from "lucide-react";
 import { useLabels } from "@/lib/vertical-labels";
 // Engine modules (brief §3) — consumed without modification.
 import { useData, useAuth } from "@/parts/p1_imports_context.jsx";
-import { usePortfolioCoverage } from "../coverage-context";
+import { usePortfolioCoverage, useTenantCoverageRow } from "../coverage-context";
 import { recordPaymentWithCoverage } from "@/services/coverageDatabaseService.js";
 import { usePortfolio } from "../use-portfolio";
 import { localTodayISO, isFutureDate } from "@/lib/dateGuards";
+import { money } from "../fmt";
 
 type PaymentResult = {
   payment: unknown;
@@ -44,6 +45,13 @@ export type RecordPaymentSheetProps = {
   defaultStudentId?: string;
   /** Scope the tenant picker to a single property. */
   propertyId?: string;
+  /** Recording the explicit REMAINDER of a short payment's month — links the new
+   *  payment to that payment (R11) so its balance line clears without guessing. */
+  settlesPaymentId?: string | null;
+  /** Pre-fill the amount (e.g. the exact shortfall to clear). */
+  defaultAmount?: number | null;
+  /** Human label for the month being settled, e.g. "1 Jul → 20 Jul". */
+  settleLabel?: string | null;
 };
 
 /**
@@ -54,7 +62,7 @@ export type RecordPaymentSheetProps = {
  * dashboard / property / tenants screens pick the new payment up immediately.
  */
 export function RecordPaymentSheet({
-  open, onOpenChange, defaultStudentId, propertyId,
+  open, onOpenChange, defaultStudentId, propertyId, settlesPaymentId, defaultAmount, settleLabel,
 }: RecordPaymentSheetProps) {
   const labels = useLabels();
   const { allTenants } = usePortfolio();
@@ -80,7 +88,7 @@ export function RecordPaymentSheet({
   useEffect(() => {
     if (open) {
       setStudentId(defaultStudentId ?? "");
-      setAmount("");
+      setAmount(defaultAmount != null && defaultAmount > 0 ? String(defaultAmount) : "");
       setDate(localTodayISO());
       setMethod("Cash");
       setReceipt("");
@@ -88,9 +96,13 @@ export function RecordPaymentSheet({
       setSubmitting(false);
       setConfirmFuture(false);
     }
-  }, [open, defaultStudentId]);
+  }, [open, defaultStudentId, defaultAmount]);
 
   const selectedTenant = tenants.find((t) => t.id === studentId) ?? null;
+  // Engine-derived balance for the selected tenant (balanceOwed via the shared
+  // coverage store): what they currently owe (overdue + partial). Shown as a
+  // read-only heads-up before recording so the manager sees the outstanding ask.
+  const covRow = useTenantCoverageRow(studentId || null);
   const amountNum = Number(amount);
   // Guard: a future payment date silently pushes coverage forward — almost always a
   // data-entry slip. Require an explicit confirm before it can be submitted.
@@ -103,8 +115,10 @@ export function RecordPaymentSheet({
     (!isFuture || confirmFuture) &&
     !submitting;
 
-  const handleSubmit = async () => {
-    if (!canSubmit) return;
+  // The actual write. A payment is just amount/date/method — the engine replays
+  // the ledger and re-derives coverage + balance. Backdating is fully supported:
+  // record the payment on the date it was actually due and everything readjusts.
+  const doRecord = async () => {
     setSubmitting(true);
     try {
       // The engine's JSDoc loosely types the args; cast through unknown so the
@@ -117,6 +131,8 @@ export function RecordPaymentSheet({
         receiptNumber: receipt || null,
         notes: notes || null,
         recordedBy: user?.id ?? null,
+        // Explicit remainder link (R11) — folds onto the short month it settles.
+        settlesPaymentId: settlesPaymentId ?? null,
       } as unknown as Parameters<typeof recordPaymentWithCoverage>[0];
       const result = (await recordPaymentWithCoverage(args)) as PaymentResult;
 
@@ -150,6 +166,11 @@ export function RecordPaymentSheet({
     }
   };
 
+  const handleSubmit = async () => {
+    if (!canSubmit) return;
+    await doRecord();
+  };
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-md flex flex-col gap-0 p-0">
@@ -163,6 +184,15 @@ export function RecordPaymentSheet({
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Settling a specific short month (explicit remainder, R11). */}
+          {settlesPaymentId && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-700/60 dark:bg-amber-900/20">
+              <span className="text-amber-800 dark:text-amber-300">
+                Recording the remainder for <span className="font-semibold">{settleLabel || "this month"}</span>. It clears that balance line when the month reaches full rent — it won't show as a new partial.
+              </span>
+            </div>
+          )}
+
           {/* Tenant picker — fixed display when defaultStudentId is set */}
           <div className="space-y-2">
             <Label htmlFor="rp-tenant">{labels.occupant}</Label>
@@ -193,6 +223,20 @@ export function RecordPaymentSheet({
             )}
           </div>
 
+          {/* Read-only balance heads-up: what the tenant currently owes
+              (overdue + partial). Recording a payment simply applies to their
+              coverage — the engine re-derives the balance automatically. */}
+          {covRow && covRow.balanceDue > 0 && (
+            <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm dark:border-rose-900/50 dark:bg-rose-900/15">
+              <span className="text-rose-700 dark:text-rose-300">
+                Currently owes <span className="font-semibold">{money(covRow.balanceDue)}</span>
+                <span className="text-rose-600/80 dark:text-rose-400/80">
+                  {" "}· {(covRow.overdueAmount ?? 0) > 0 ? "overdue" : "partial (short on this month)"}
+                </span>
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="rp-amount">Amount ({labels.currencySymbol})</Label>
@@ -207,12 +251,11 @@ export function RecordPaymentSheet({
                 onChange={(e) => setAmount(e.target.value)}
               />
               {selectedTenant && (
+                /* Rent context only — the balance lives in the engine-derived
+                   panel above (the legacy calendar-month balance was wrong). */
                 <p className="text-xs text-muted-foreground">
-                  Rent {labels.currencySymbol}{selectedTenant.rent.toLocaleString()} /
+                  Rent {labels.currencySymbol}{selectedTenant.rent.toLocaleString()}/
                   {labels.ratePeriod === "month" ? "mo" : "night"}
-                  {selectedTenant.balance > 0 && (
-                    <> · Balance <span className="text-rose-600 dark:text-rose-400">{labels.currencySymbol}{selectedTenant.balance.toLocaleString()}</span></>
-                  )}
                 </p>
               )}
             </div>
