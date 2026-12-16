@@ -83,7 +83,7 @@ export function HouseCards({
               </div>
             </dl>
 
-            <div className="mt-5 flex items-center justify-between gap-3">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <HairlineSwitch
                 checked={on}
                 onCheckedChange={(next) => onFocus(next ? h.id : null, index)}

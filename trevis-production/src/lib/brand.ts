@@ -13,7 +13,7 @@
  */
 
 export const BRAND_NAME: string =
-  (import.meta.env.VITE_BRAND_NAME as string | undefined)?.trim() || "PropNest";
+  (import.meta.env.VITE_BRAND_NAME as string | undefined)?.trim() || "Monopoly ZW";
 
 /**
  * The legal/business name printed on documents a tenant may be handed

@@ -272,3 +272,25 @@ describe('the pinned calendar', () => {
     expect(globalThis.Date).toBe(RealDate);
   });
 });
+
+describe('refunds and costs tables', () => {
+  it('embeds the tenant on a refund and the house on a cost', async () => {
+    await db.from('refunds').insert({ student_id: 's2', property_id: 'p1', amount: '18.33', refund_date: '2026-11-30' });
+    await db.from('costs').insert({ kind: 'fixed', amount: 60, category: 'Internet', property_id: 'p1', cost_date: '2026-05-01' });
+    const refund = (await db.from('refunds').select('amount, method, students(full_name), properties(name)').single()).data;
+    expect(refund).toEqual({ amount: 18.33, method: 'Cash', students: { full_name: 'Brian Moyo' }, properties: { name: 'Oakwood House' } });
+    const cost = (await db.from('costs').select('kind, amount, ends_on, properties(name)').single()).data;
+    expect(cost).toEqual({ kind: 'fixed', amount: 60, ends_on: null, properties: { name: 'Oakwood House' } });
+  });
+
+  it('a tenant with a refund on record cannot be erased (23503), and nothing is removed', async () => {
+    await db.from('refunds').insert({ student_id: 's2', amount: 20, refund_date: '2026-11-30' });
+    const { error } = await db.from('students').delete().eq('id', 's2');
+    expect(error.code).toBe('23503');
+    expect((await db.from('students').select('id').eq('id', 's2')).data).toHaveLength(1);
+    expect((await db.from('payments').select('id').eq('student_id', 's2')).data).toHaveLength(1);
+    // A tenant with no refund is still erased with their payments, as before.
+    expect((await db.from('students').delete().eq('id', 's3')).error).toBeNull();
+    expect((await db.from('payments').select('id').eq('student_id', 's3')).data).toEqual([]);
+  });
+});

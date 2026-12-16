@@ -240,3 +240,163 @@ describe('a visitor can use it like the real thing', () => {
     expect(month).toEqual([{ amount_due: free[0].rentPerBed, amount_paid: 0, status: 'OVERDUE' }]);
   });
 });
+
+describe('refunds and costs in the demo', () => {
+  const plusDays = (iso, n) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    const t = new Date(y, m - 1, d + n);
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  };
+
+  async function loadMoney() {
+    const app = await loadApp();
+    const [refund, cost, money, calc, flow] = await Promise.all([
+      import('../services/refundService.js'),
+      import('../services/costService.js'),
+      import('../services/moneyLedger.js'),
+      import('../services/refundCalculator.js'),
+      import('../services/vacateWithRefund.js'),
+    ]);
+    /** What Finance → Money in and out shows, read the way the screen reads it. */
+    const table = async (propertyId = null) => {
+      const f = await app.figures();
+      const [refunds, costs] = await Promise.all([refund.getRefunds(), cost.getCosts()]);
+      if (refunds.error || costs.error) throw new Error((refunds.error || costs.error).message);
+      const rows = money.monthlyMoney({ ledger: f.entries, refunds: refunds.data, costs: costs.data, now: new Date(), months: 12, propertyId });
+      return { f, refunds: refunds.data, costs: costs.data, rows, current: rows[rows.length - 1] };
+    };
+    return { app, refund, cost, money, calc, flow, table };
+  }
+
+  it('the screen reads the invented refunds and costs through the app\'s own services', async () => {
+    const { table } = await loadMoney();
+    const { refunds, costs, rows, current } = await table();
+    expect(refunds).toHaveLength(snapshot.refunds.length);
+    expect(costs).toHaveLength(snapshot.costs.length);
+    expect(refunds.length).toBeGreaterThan(0);
+    expect(costs.some((c) => c.kind === 'fixed')).toBe(true);
+    expect(costs.some((c) => c.kind === 'variable')).toBe(true);
+    for (const r of refunds) expect(r.student_name).not.toBe('Unknown tenant');
+    expect(rows).toHaveLength(12);
+    expect(current.costs).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.netRent).toBeCloseTo(r.received - r.refunds, 2);
+      expect(r.left).toBeCloseTo(r.received - r.refunds - r.fixed - r.variable, 2);
+    }
+  });
+
+  it.runIf(source)('money received is still the source database\'s figure, month for month', async () => {
+    const { table } = await loadMoney();
+    const { rows } = await table();
+    for (const r of rows) expect([r.key, r.received]).toEqual([r.key, source.byMonth[r.key]?.received ?? 0]);
+  });
+
+  it('every invented refund is one the app itself would have suggested and allowed', async () => {
+    const { table, calc } = await loadMoney();
+    const { f } = await table();
+    const former = new Map(f.props.flatMap((p) => p.formerTenants.map((t) => [t.id, { ...t, propertyId: p.id }])));
+    for (const r of snapshot.refunds) {
+      const t = former.get(r.student_id);
+      expect(t, `refund ${r.id} is for a tenant who has left`).toBeTruthy();
+      const facts = calc.refundFacts({ payHistory: t.payHistory, monthlyRent: t.roomRent, leftOn: t.checkOut, checkIn: t.date, fullMonth: false });
+      expect([r.id, r.property_id, r.paid_until, r.unused_days, r.suggested_amount])
+        .toEqual([r.id, t.propertyId, facts.paidUntil, facts.unusedDays, facts.suggested]);
+      expect(r.amount).toBeGreaterThan(0);
+      expect(r.amount).toBeLessThanOrEqual(facts.suggested);
+      expect(r.amount).toBeLessThanOrEqual(facts.totalPaid);
+      expect(r.refund_date <= AS_OF).toBe(true);
+    }
+  });
+
+  it('a visitor vacates a tenant who paid ahead and records the suggested refund', async () => {
+    const { app, refund, calc, flow, table } = await loadMoney();
+    const before = await table();
+
+    // Someone paid well past today, who has been here a while.
+    const covered = await app.coverage.getAllStudentsCoverageStrict();
+    const row = covered.find((s) => s.status === 'ACTIVE' && s.coverage_end >= plusDays(AS_OF, 10) && s.check_in_date && s.check_in_date <= plusDays(AS_OF, -5));
+    expect(row, 'an active tenant paid at least 10 days ahead').toBeTruthy();
+    const place = before.f.props.flatMap((p) => p.rooms.map((r) => ({ p, r }))).find(({ r }) => r.students.some((s) => s.id === row.id));
+    const tenant = place.r.students.find((s) => s.id === row.id);
+
+    const leftOn = plusDays(AS_OF, -2);
+    const facts = calc.refundFacts({ payHistory: tenant.payHistory, monthlyRent: place.r.rent, leftOn, paidUntil: row.coverage_end, checkIn: row.check_in_date });
+    const unused = Math.round((Date.parse(row.coverage_end) - Date.parse(leftOn)) / 86400000);
+    expect(facts.unusedDays).toBe(unused);
+    expect(facts.suggested).toBe(Math.min(Math.round(((place.r.rent * unused) / 30) * 100) / 100, facts.totalPaid));
+    expect(facts.suggested).toBeGreaterThan(0);
+
+    const result = await flow.vacateWithRefund(
+      {
+        tenantId: row.id,
+        leftOn,
+        refund: {
+          propertyId: place.p.id, amount: facts.suggested, refundDate: AS_OF, method: 'Cash', reason: 'Left early',
+          suggestedAmount: facts.suggested, paidUntil: facts.paidUntil, unusedDays: facts.unusedDays, recordedBy: null,
+        },
+      },
+      { removeStudent: app.student.removeStudent, recordRefund: refund.recordRefund },
+    );
+    expect(result).toEqual({ vacated: true, error: null, refundRecorded: true, refundError: null });
+
+    // The tenant has left on the date given, and their paid-through fields are cleared.
+    const { data: gone } = await app.student.getStudentById(row.id);
+    expect(gone).toMatchObject({ status: 'VACATED', check_out_date: leftOn, coverage_end: null });
+
+    const after = await table();
+    // Refunds went up by exactly the refund; money received did not move at all.
+    expect(after.refunds).toHaveLength(before.refunds.length + 1);
+    expect(after.current.received).toBe(before.current.received);
+    expect(after.current.refunds).toBeCloseTo(before.current.refunds + facts.suggested, 2);
+    expect(after.current.left).toBeCloseTo(before.current.left - facts.suggested, 2);
+    expect(after.rows.slice(0, -1)).toEqual(before.rows.slice(0, -1));
+    expect(after.f.entries).toHaveLength(before.f.entries.length);
+
+    // Opened again from Finance, the same tenant shows the same paid-until date
+    // and nothing more to suggest.
+    const former = after.f.props.flatMap((p) => p.formerTenants).find((t) => t.id === row.id);
+    expect(former.checkOut).toBe(leftOn);
+    const again = calc.refundFacts({ payHistory: former.payHistory, monthlyRent: former.roomRent, leftOn: former.checkOut, checkIn: former.date, refunded: facts.suggested });
+    expect(again.paidUntil).toBe(row.coverage_end);
+    expect(again.suggested).toBe(0);
+    // And they cannot be refunded more than they paid in total.
+    expect(refund.refundError({ amount: facts.totalPaid, refundDate: AS_OF, limit: again.limit })).toMatch(/more than this tenant has paid/);
+  });
+
+  it('a visitor adds, ends and deletes a fixed cost, and only the right months change', async () => {
+    const { cost, table } = await loadMoney();
+    const before = await table();
+    const start = `${before.rows[9].key}-10`; // two months back
+
+    const { data: added, error } = await cost.addCost({ kind: 'fixed', amount: 500, category: 'Other', description: 'Test', propertyId: null, costDate: start, recordedBy: null });
+    expect(error).toBeNull();
+    let now = await table();
+    expect(now.rows.map((r) => r.fixed - before.rows[now.rows.indexOf(r)].fixed)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 500, 500, 500]);
+
+    // Ended last month: this month goes back to what it was.
+    const lastMonthEnd = plusDays(`${before.rows[11].key}-01`, -1);
+    expect((await cost.updateCost(added.id, { kind: 'fixed', amount: 500, category: 'Other', description: 'Test', propertyId: null, costDate: start, endsOn: lastMonthEnd })).error).toBeNull();
+    now = await table();
+    expect(now.rows.map((r) => r.fixed - before.rows[now.rows.indexOf(r)].fixed)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 500, 500, 0]);
+
+    expect((await cost.deleteCost(added.id)).error).toBeNull();
+    expect((await table()).rows).toEqual(before.rows);
+  });
+
+  it('one house: its own costs only, with the whole-business costs reported beside them', async () => {
+    const { table } = await loadMoney();
+    const all = await table();
+    const houses = snapshot.properties.map((p) => p.id);
+    const each = await Promise.all(houses.map((id) => table(id)));
+    const month = (t) => t.current;
+    // Rent and refunds split cleanly between the houses (room-less tenants aside).
+    const roomless = all.f.entries.filter((e) => e.propertyId === null && e.date.slice(0, 7) === month(all).key).reduce((a, e) => a + e.amount, 0);
+    expect(each.reduce((a, t) => a + month(t).received, 0) + roomless).toBeCloseTo(month(all).received, 2);
+    expect(each.reduce((a, t) => a + month(t).refunds, 0)).toBeCloseTo(month(all).refunds, 2);
+    // Costs: every house's own, plus the shared ones once, make the total.
+    const shared = month(each[0]).shared;
+    expect(shared).toBeGreaterThan(0);
+    for (const t of each) expect(month(t).shared).toBe(shared);
+    expect(each.reduce((a, t) => a + month(t).costs, 0) + shared).toBeCloseTo(month(all).costs, 2);
+  });
+});

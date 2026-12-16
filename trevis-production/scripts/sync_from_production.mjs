@@ -21,6 +21,10 @@
  *   node scripts/sync_from_production.mjs --dry          # report only
  *   node scripts/sync_from_production.mjs                # copy everything
  *   node scripts/sync_from_production.mjs --engine-only  # services + lib only
+ *   node scripts/sync_from_production.mjs --include-untracked
+ *       also copy NEW files production has not committed yet — for trying a
+ *       feature in the demo before it ships. (Edits to files production
+ *       already tracks are always copied, committed or not.)
  *   node scripts/sync_from_production.mjs --from D:/path/to/PropNest
  * ────────────────────────────────────────────────────────────────────────
  */
@@ -34,6 +38,7 @@ const DEMO = path.resolve(HERE, '..');
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry');
 const ENGINE_ONLY = args.includes('--engine-only');
+const INCLUDE_UNTRACKED = args.includes('--include-untracked');
 const fromIdx = args.indexOf('--from');
 const PROD = path.resolve(
   fromIdx >= 0 ? args[fromIdx + 1] : process.env.PROPNEST_DIR || path.join(DEMO, '..', '..', '..', 'PropNest'),
@@ -71,6 +76,13 @@ const SCRUBS = {
       why: 'demo is always open — it holds sample data only',
       find: /const OPEN_DEMO = String\(import\.meta\.env\.VITE_DEMO_MODE \|\| ""\)\.toLowerCase\(\) === "open";/,
       replace: 'const OPEN_DEMO = true; // demo build: built-in sample data, anyone may look around',
+    },
+  ],
+  'src/lib/brand.ts': [
+    {
+      why: "the demo's own product name",
+      find: /\?\.trim\(\) \|\| "PropNest";/,
+      replace: '?.trim() || "Monopoly ZW";',
     },
   ],
   'src/lib/tenantRecordHtml.test.ts': [
@@ -121,8 +133,11 @@ function readKeepList() {
 }
 
 function trackedSourceFiles() {
-  const out = execFileSync('git', ['-C', PROD, 'ls-files', 'src'], { encoding: 'utf8' });
-  return out.split(/\r?\n/).filter(Boolean).map(posix);
+  // Tracked files; with --include-untracked also new files that git is not
+  // ignoring. Ignored files (.env and the like) are never copied.
+  const extra = INCLUDE_UNTRACKED ? ['--cached', '--others', '--exclude-standard'] : [];
+  const out = execFileSync('git', ['-C', PROD, 'ls-files', ...extra, 'src'], { encoding: 'utf8' });
+  return [...new Set(out.split(/\r?\n/).filter(Boolean).map(posix))];
 }
 
 function scrub(rel, text) {

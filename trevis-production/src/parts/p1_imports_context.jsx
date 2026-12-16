@@ -4,6 +4,8 @@ import { signIn, signOut, getCurrentUser } from "../services/authService";
 import { getProperties, addRoom as addRoomSvc } from "../services/propertyService";
 import { addStudent as addStudentSvc, removeStudent as removeStudentSvc, getDataFlags } from "../services/studentService";
 import { recordPayment as recordPaymentSvc, getPaymentsByStudent } from "../services/paymentService";
+import { getRefunds } from "../services/refundService";
+import { getCosts } from "../services/costService";
 import { debug, debugTime, debugTimeEnd } from "../lib/debug.js";
 import { withRetry } from "../lib/withRetry.js";
 
@@ -140,6 +142,29 @@ export function DataProvider({ children }) {
   const [unallocated, setUnallocated] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // Refunds and costs (admins only). Kept apart from the portfolio on purpose:
+  // if these fail to load, only the "Money in and out" tab says so and every
+  // other screen carries on exactly as before.
+  const [refunds, setRefunds] = useState([]);
+  const [costs, setCosts] = useState([]);
+  const [moneyLoading, setMoneyLoading] = useState(false);
+  const [moneyError, setMoneyError] = useState(null);
+  const isAdmin = String(user?.role || "").toUpperCase() === "ADMIN";
+
+  const refreshMoney = useCallback(async () => {
+    if (!isConfigured || !isAdmin) { setRefunds([]); setCosts([]); setMoneyError(null); return; }
+    setMoneyLoading(true);
+    try {
+      const [r, c] = await Promise.all([getRefunds(), getCosts()]);
+      const failed = r.error || c.error;
+      if (failed) { setMoneyError(failed.message || "Could not load refunds and costs."); }
+      else { setRefunds(r.data || []); setCosts(c.data || []); setMoneyError(null); }
+    } catch (err) {
+      console.error('[PropNest] Refunds/costs fetch error:', err);
+      setMoneyError(err?.message || "Could not load refunds and costs.");
+    }
+    setMoneyLoading(false);
+  }, [isAdmin]);
 
   const refresh = useCallback(async () => {
     const timerId = `getProperties-${Date.now()}`;
@@ -167,8 +192,14 @@ export function DataProvider({ children }) {
     else { setProperties([]); setUnallocated([]); setLoading(false); }
   }, [user, refresh]);
 
+  useEffect(() => {
+    if (!isConfigured) return;
+    if (user) { refreshMoney(); }
+    else { setRefunds([]); setCosts([]); setMoneyError(null); }
+  }, [user, refreshMoney]);
+
   return (
-    <DataContext.Provider value={{ properties, unallocated, loading, error, refresh, setProperties }}>
+    <DataContext.Provider value={{ properties, unallocated, loading, error, refresh, setProperties, refunds, costs, moneyLoading, moneyError, refreshMoney }}>
       {children}
     </DataContext.Provider>
   );

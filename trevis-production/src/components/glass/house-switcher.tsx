@@ -7,6 +7,10 @@ type House = { id: string; name: string; color?: string };
  * Floating chips that choose the house in view, each marked with the house's
  * colour. The chosen chip is a solid pane that slides between positions; the
  * rest stay see-through.
+ *
+ * Where the row would not fit (a phone, or a narrow pane), only the chosen
+ * house shows its name and the others shrink to their colour dot, so the whole
+ * row stays on screen with nothing to scroll.
  */
 export function HouseSwitcher({
   houses, activeId, onSelect,
@@ -25,11 +29,11 @@ export function HouseSwitcher({
   ];
 
   return (
-    <div className="pointer-events-none sticky bottom-0 z-20 flex justify-center pt-4">
+    <div className="@container pointer-events-none sticky bottom-0 z-20 flex justify-center pt-4">
       <div
         role="group"
         aria-label="House in view"
-        className="glass-float scroll-glass pointer-events-auto flex max-w-full gap-1 overflow-x-auto rounded-full p-1.5"
+        className="glass-float pointer-events-auto flex max-w-full gap-0.5 overflow-x-auto rounded-full p-1.5 @[46rem]:gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => {
           const on = item.id === activeId;
@@ -38,9 +42,12 @@ export function HouseSwitcher({
               key={item.id ?? "all"}
               type="button"
               aria-pressed={on}
+              aria-label={item.name}
+              title={item.name}
               onClick={() => onSelect(item.id, item.index)}
               className={cn(
-                "group/chip relative shrink-0 rounded-full px-4 py-2 text-sm outline-none transition-colors duration-300",
+                "group/chip relative flex h-10 items-center justify-center rounded-full text-sm outline-none transition-colors duration-300",
+                on ? "min-w-0 shrink px-3.5 @[46rem]:shrink-0 @[46rem]:px-4" : "w-9 shrink-0 @[46rem]:w-auto @[46rem]:px-4",
                 "focus-visible:ring-2 focus-visible:ring-ring/60",
                 on ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
@@ -59,18 +66,19 @@ export function HouseSwitcher({
               ) : (
                 <span aria-hidden className="absolute inset-0 rounded-full bg-foreground/0 transition-colors duration-300 group-hover/chip:bg-foreground/6" />
               )}
-              <span className="relative flex items-center gap-2 whitespace-nowrap">
+              <span className="relative flex min-w-0 items-center gap-2 whitespace-nowrap">
                 {item.swatch && (
                   <span
                     aria-hidden
                     className={cn(
-                      "size-2 rounded-full transition-[transform,box-shadow] duration-300",
+                      "shrink-0 rounded-full transition-[transform,box-shadow] duration-300",
+                      on ? "size-2" : "size-3 @[46rem]:size-2",
                       on ? "scale-125" : "group-hover/chip:scale-125",
                     )}
                     style={{ background: item.swatch, boxShadow: on && item.id ? `0 0 10px 0 ${item.swatch}` : undefined }}
                   />
                 )}
-                {item.name}
+                <span className={on ? "truncate" : "hidden @[46rem]:inline"}>{item.name}</span>
               </span>
             </button>
           );

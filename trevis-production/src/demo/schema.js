@@ -65,6 +65,23 @@ export const TABLES = {
   report_logs: {
     columns: ['id', 'generated_by', 'report_month', 'report_type', 'created_at'],
   },
+  // Money given back to a tenant who has left (production: R14).
+  refunds: {
+    columns: [
+      'id', 'student_id', 'property_id', 'amount', 'refund_date', 'method', 'reason', 'suggested_amount',
+      'paid_until', 'unused_days', 'recorded_by', 'created_at',
+    ],
+    numeric: ['amount', 'suggested_amount', 'unused_days'],
+    defaults: { method: 'Cash' },
+  },
+  // The owner's costs: fixed (repeat monthly until ended) or variable (production: R14).
+  costs: {
+    columns: [
+      'id', 'kind', 'amount', 'category', 'description', 'property_id', 'cost_date', 'ends_on', 'recorded_by',
+      'created_at', 'updated_at',
+    ],
+    numeric: ['amount'],
+  },
 };
 
 /** Foreign keys: `from.fk` points at `to.id`. Drives embedded selects. */
@@ -78,12 +95,17 @@ export const RELATIONS = [
   { from: 'student_transfers', fk: 'to_room_id', to: 'rooms' },
   { from: 'student_transfers', fk: 'performed_by', to: 'profiles' },
   { from: 'monthly_snapshots', fk: 'property_id', to: 'properties' },
+  { from: 'refunds', fk: 'student_id', to: 'students' },
+  { from: 'refunds', fk: 'property_id', to: 'properties' },
+  { from: 'costs', fk: 'property_id', to: 'properties' },
 ];
 
 /**
  * What the real database does to other rows when a row is deleted.
  * Deleting a room detaches its tenants and erases its transfer history — the
  * reason the app archives rooms instead (see propertyService.removeRoom).
+ * `restrict` refuses the delete while a row still points at it (error 23503):
+ * a tenant with a refund on record cannot be erased.
  */
 export const ON_DELETE = {
   rooms: [
@@ -93,8 +115,13 @@ export const ON_DELETE = {
   ],
   payments: [{ table: 'payments', fk: 'settles_payment_id', action: 'set-null' }],
   students: [
+    { table: 'refunds', fk: 'student_id', action: 'restrict' },
     { table: 'payments', fk: 'student_id', action: 'cascade' },
     { table: 'monthly_obligations', fk: 'student_id', action: 'cascade' },
     { table: 'student_transfers', fk: 'student_id', action: 'cascade' },
+  ],
+  properties: [
+    { table: 'refunds', fk: 'property_id', action: 'set-null' },
+    { table: 'costs', fk: 'property_id', action: 'set-null' },
   ],
 };

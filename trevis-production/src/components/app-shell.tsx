@@ -24,7 +24,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="glass-sheet min-h-0 flex-1 overflow-hidden">
           <div
             id="app-scroll"
-            className="scroll-glass h-full overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8 lg:py-7"
+            className="scroll-glass h-full overflow-x-hidden overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8 lg:py-7"
           >
             <div className="mx-auto flex min-h-full w-full max-w-[92rem] flex-col">{children}</div>
           </div>

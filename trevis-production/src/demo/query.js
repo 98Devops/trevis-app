@@ -367,8 +367,20 @@ export class Query {
       const hit = targets();
       const key = def.key || 'id';
       const gone = new Set(hit.map((r) => r[key]));
+      // Checked before anything is removed, so a refused delete changes nothing.
+      for (const rule of ON_DELETE[this.table] || []) {
+        if (rule.action !== 'restrict') continue;
+        if (this.store.tables[rule.table].some((r) => gone.has(r[rule.fk]))) {
+          throw new ApiError(
+            '23503',
+            `update or delete on table "${this.table}" violates foreign key constraint "${rule.table}_${rule.fk}_fkey" on table "${rule.table}"`,
+            `Key is still referenced from table "${rule.table}".`,
+          );
+        }
+      }
       this.store.tables[this.table] = rows.filter((r) => !gone.has(r[key]));
       for (const rule of ON_DELETE[this.table] || []) {
+        if (rule.action === 'restrict') continue;
         const other = this.store.tables[rule.table];
         if (rule.action === 'cascade') this.store.tables[rule.table] = other.filter((r) => !gone.has(r[rule.fk]));
         else other.forEach((r) => { if (gone.has(r[rule.fk])) r[rule.fk] = null; });

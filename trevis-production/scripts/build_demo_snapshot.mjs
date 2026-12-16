@@ -226,7 +226,139 @@ export function buildSnapshot(text) {
       note: 'Sample portfolio. Every name is invented; amounts, dates and rooms mirror a real portfolio on the asOf date.',
     },
     properties, rooms, students, payments, monthly_obligations, student_transfers, profiles, settings,
+    // Invented for the demo — the export has neither (see inventCosts / inventRefunds).
+    costs: inventCosts(asOf, properties, payments),
+    refunds: inventRefunds(asOf, students, rooms, payments),
   };
+}
+
+// ── Invented costs and refunds ──────────────────────────────────────────
+// The source system's export carries no costs and no refunds, so EVERY figure
+// below is made up for the demo. They exist so Finance → "Money in and out"
+// has something to show. Everything is placed relative to the demo's date, so
+// a newer export keeps a sensible spread.
+const isoDay = (y, m, d) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
+
+/** Costs: a few that repeat monthly, and one-off ones over the last months. */
+function inventCosts(asOf, properties, payments) {
+  const [Y, M] = asOf.split('-').map(Number);
+  /** A day `back` months before the demo's month, never after the demo's date. */
+  const dayIn = (back, d) => {
+    const iso = isoDay(Y, M - 1 - back, d);
+    return iso > asOf ? asOf : iso;
+  };
+  const keyOf = (back) => dayIn(back, 1).slice(0, 7);
+
+  // Fixed costs begin in the first of the last 12 months with real takings —
+  // otherwise the quiet months before the records start would all show a loss.
+  const received = {};
+  for (const p of payments) received[p.month_year] = (received[p.month_year] || 0) + p.amount;
+  const window = Array.from({ length: 12 }, (_, i) => 11 - i); // 11 months back … this month
+  const busiest = Math.max(0, ...window.map((b) => received[keyOf(b)] || 0));
+  const firstBusy = window.find((b) => (received[keyOf(b)] || 0) >= busiest / 2) ?? 0;
+  const start = dayIn(firstBusy, 1);
+  const house = (i) => properties[i % properties.length].id;
+
+  const rows = [
+    // kind, amount, category, description, house (null = whole business), starts/paid, ends
+    ['fixed', 1200, 'Salaries and wages', 'Caretakers and cleaner', null, start, null],
+    ['fixed', 600, 'Security', 'Night guards', null, start, null],
+    ['fixed', 1500, 'Rent or lease', 'Lease on the building', house(3), start, null],
+    ...properties.map((p) => ['fixed', 85, 'Rates and licences', 'Council rates', p.id, start, null]),
+    ...properties.map((p, i) =>
+      // The first house changed its package part-way: the old one is ENDED and
+      // a new one added, which is how a changed fixed amount is recorded.
+      i === 0 && firstBusy >= 4
+        ? [
+            ['fixed', 45, 'Internet', 'Wi-Fi, old package', p.id, start, isoDay(Y, M - 1 - (firstBusy - 3), 0)],
+            ['fixed', 60, 'Internet', 'Wi-Fi', p.id, dayIn(firstBusy - 3, 1), null],
+          ]
+        : [['fixed', 60, 'Internet', 'Wi-Fi', p.id, start, null]],
+    ).flat(),
+    // One-off costs, newest first.
+    ['variable', 400, 'Repairs and maintenance', 'Borehole pump repair', house(0), dayIn(0, 5), null],
+    ['variable', 45, 'Cleaning', 'Cleaning supplies', house(1), dayIn(0, 3), null],
+    ['variable', 130, 'Supplies', 'Mattress covers', house(3), dayIn(1, 20), null],
+    ['variable', 95, 'Repairs and maintenance', 'Geyser element', house(2), dayIn(1, 12), null],
+    ['variable', 60, 'Transport', 'Fuel for rent collection', null, dayIn(1, 27), null],
+    ['variable', 150, 'Rates and licences', 'Fire certificate', null, dayIn(2, 14), null],
+    ['variable', 70, 'Repairs and maintenance', 'Blocked drain', house(1), dayIn(2, 9), null],
+    ['variable', 180, 'Repairs and maintenance', 'Paint and brushes', house(0), dayIn(3, 18), null],
+    ['variable', 260, 'Repairs and maintenance', 'Roof leak, two rooms', house(2), dayIn(4, 22), null],
+    ['variable', 90, 'Supplies', 'Light bulbs and locks', null, dayIn(5, 11), null],
+    // Prepaid electricity, bought every month the fixed costs run.
+    ...window
+      .filter((b) => b <= firstBusy)
+      .map((b) => ['variable', 205 + ((b * 37) % 5) * 15, 'Electricity and water', 'Prepaid electricity', null, dayIn(b, 2), null]),
+  ];
+
+  return rows
+    .filter((r) => r[5] <= asOf)
+    .map(([kind, amount, category, description, propertyId, costDate, endsOn], i) =>
+      compact({
+        id: id('7', i),
+        kind,
+        amount,
+        category,
+        description,
+        property_id: propertyId,
+        cost_date: costDate,
+        ends_on: endsOn,
+        recorded_by: DEMO_USER_ID,
+        created_at: `${costDate}T09:00:00+00:00`,
+      }),
+    );
+}
+
+/**
+ * Refunds: for some former tenants who left with paid days unused, the refund
+ * the app itself would suggest (unused days × rent ÷ 30). The three who left
+ * most recently are left WITHOUT one, so a visitor can record it themselves.
+ */
+function inventRefunds(asOf, students, rooms, payments) {
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
+  const byStudent = new Map();
+  for (const p of payments) {
+    if (!byStudent.has(p.student_id)) byStudent.set(p.student_id, []);
+    byStudent.get(p.student_id).push(p);
+  }
+  const candidates = [];
+  for (const s of students) {
+    const room = roomById.get(s.room_id);
+    const paid = byStudent.get(s.id) || [];
+    if (s.status !== 'VACATED' || !room || !s.check_out_date || s.check_out_date > asOf || paid.length === 0) continue;
+    // The paid-until date: the stamp on the latest payment (as the app reads it).
+    const last = paid.reduce((best, p) =>
+      !best || p.payment_date > best.payment_date || (p.payment_date === best.payment_date && (p.coverage_end_date || '') > (best.coverage_end_date || '')) ? p : best, null);
+    if (!last.coverage_end_date) continue;
+    const unusedDays = Math.round((Date.parse(last.coverage_end_date) - Date.parse(s.check_out_date)) / 86400000);
+    const totalPaid = paid.reduce((a, p) => a + p.amount, 0);
+    const suggested = Math.min(Math.round(((room.rent_per_bed * unusedDays) / 30) * 100) / 100, totalPaid);
+    if (unusedDays > 0 && suggested >= 10) {
+      candidates.push({ student: s, room, unusedDays, suggested, paidUntil: last.coverage_end_date });
+    }
+  }
+  candidates.sort((a, b) => (a.student.check_out_date < b.student.check_out_date ? 1 : a.student.check_out_date > b.student.check_out_date ? -1 : a.student.id < b.student.id ? -1 : 1));
+
+  const REASONS = ['Left early', 'Moved out before month end', 'Left early, agreed with the owner', 'Left early', 'Went home for the holidays', 'Left early'];
+  return candidates.slice(3, 9).map((c, i) => {
+    // Now and then the owner rounded a suggestion with cents down to whole dollars.
+    const amount = i % 2 === 1 && !Number.isInteger(c.suggested) ? Math.floor(c.suggested) : c.suggested;
+    return compact({
+      id: id('8', i),
+      student_id: c.student.id,
+      property_id: c.room.property_id,
+      amount,
+      refund_date: c.student.check_out_date,
+      method: i % 2 === 0 ? 'Cash' : 'EcoCash',
+      reason: REASONS[i % REASONS.length],
+      suggested_amount: c.suggested,
+      paid_until: c.paidUntil,
+      unused_days: c.unusedDays,
+      recorded_by: DEMO_USER_ID,
+      created_at: `${c.student.check_out_date}T11:00:00+00:00`,
+    });
+  });
 }
 
 /** Totals a person can check against the source system. */
@@ -308,6 +440,7 @@ function main() {
     `  ${totals.properties} properties, ${totals.rooms} rooms, ${totals.students} tenants ` +
       `(${totals.active} active, ${totals.vacated} former), ${totals.payments} payments totalling $${totals.received.toLocaleString('en-US')}`,
   );
+  console.log(`  plus ${snap.costs.length} invented costs and ${snap.refunds.length} invented refunds (not from the source system)`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,6 +1,6 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
-import { PanelLeftIcon } from "lucide-react"
+import { PanelLeftIcon, XIcon } from "lucide-react"
 import { Slot } from "radix-ui"
 
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -197,7 +198,22 @@ function Sidebar({
             <SheetTitle>Sidebar</SheetTitle>
             <SheetDescription>Displays the mobile sidebar.</SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          {/* On a phone the menu is a drawer over the page. Picking a screen
+              must put it away, and there has to be a visible way to close it. */}
+          <div
+            className="relative flex h-full w-full flex-col"
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest("a[href]")) setOpenMobile(false)
+            }}
+          >
+            <SheetClose
+              aria-label="Close menu"
+              className="absolute top-3 right-3 z-10 flex size-10 items-center justify-center rounded-full text-foreground/70 outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <XIcon className="size-5" />
+            </SheetClose>
+            {children}
+          </div>
         </SheetContent>
       </Sheet>
     )

@@ -29,9 +29,13 @@ export type PortfolioRow = {
     id: string;
     name: string;
     room: string;
+    /** The room's monthly rent today (there is no rent history). */
+    roomRent?: number;
     dbStatus?: string | null;
+    /** Check-in date, or "—" when none is recorded. */
+    date?: string;
     checkOut?: string | null;
-    payHistory: Array<{ id: string; amount: number; date: string; method?: string; receipt?: string }>;
+    payHistory: Array<{ id: string; amount: number; date: string; method?: string; receipt?: string; coverEnd?: string | null }>;
   }>;
   overdue: Array<{
     id: string;

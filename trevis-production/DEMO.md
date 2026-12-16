@@ -25,6 +25,13 @@ numbers, notes and receipt numbers are never exported in the first place.
 The amounts are real. Anyone shown the demo sees that portfolio's true monthly
 income under invented names.
 
+**Costs and refunds are the exception: every one is invented.** The export has
+neither, so `scripts/build_demo_snapshot.mjs` makes them up (`inventCosts`,
+`inventRefunds`) so that Finance → "Money in and out" has something to show.
+The refunds are the amounts the app itself would suggest for real former
+tenants who left with paid days unused; the three who left most recently are
+left without one, so a visitor can record it themselves.
+
 ## Put it online
 
 ```
@@ -41,6 +48,7 @@ not upload if it fails.
 ```
 npm run demo:sync -- --dry    # see what would change
 npm run demo:sync             # copy production's source in
+npm run demo:sync -- --include-untracked   # also NEW files production has not committed yet
 npm install                   # only if it says dependencies changed
 npm run demo:release
 ```
@@ -86,6 +94,10 @@ takes the look without being touched.
 
 Things you may want to change:
 
+- **The name** shown in the side rail, the browser tab, the welcome screen and
+  on printed records is `VITE_BRAND_NAME` in this folder's `.env` (not in git).
+  Without that line it falls back to the default in `src/lib/brand.ts`, which a
+  sync keeps as the demo's own. Downloaded CSV files still start `PropNest_`.
 - **The accent colour** comes from one value, `--tone`, set once for light and
   once for dark near the top of `src/index.css`. `--glow` and `--glow-ink` (the
   same hue at a strength that reads as a thin line) are worked out from it. It

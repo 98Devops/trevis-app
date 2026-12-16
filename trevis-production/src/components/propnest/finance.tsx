@@ -5,10 +5,12 @@ import { DeltaPill } from "./delta-pill";
 import { MonthlyTrend } from "./monthly-trend";
 import { DisplayStatusBadge, displaySubLabel, balanceNote } from "./coverage";
 import { PartialBalancesPanel } from "./partial-balances-panel";
+import { MoneyInOut } from "./money-in-out";
 import { money } from "./fmt";
 import { usePortfolio } from "./use-portfolio";
 import { usePortfolioFinance, type AttentionRow } from "./coverage-context";
 import { useNav } from "@/lib/propnest-nav";
+import { useAuth } from "@/parts/p1_imports_context.jsx";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -32,7 +34,82 @@ const FILTERS: { key: Filter; label: string; tone: string }[] = [
   { key: "PAID_UP",        label: "Paid up",       tone: "text-emerald-600 dark:text-emerald-400" },
 ];
 
+type Tab = "rent" | "money";
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: "rent", label: "Rent" },
+  { key: "money", label: "Money in and out" },
+];
+
+/**
+ * Finance. "Rent" is the collection and coverage screen, the same for everyone.
+ * "Money in and out" (refunds and costs) is for admins only: a manager sees no
+ * tabs at all, and the screen is exactly what it was before the tab existed.
+ */
 export function Finance() {
+  const auth = useAuth() as unknown as { user?: { role?: string } | null } | null;
+  const isAdmin = auth?.user?.role?.toUpperCase() === "ADMIN";
+  const [tab, setTab] = useState<Tab>("rent");
+  const showMoney = isAdmin && tab === "money";
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            <span className="text-brand-gradient">Finance</span>
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Collection performance and the coverage ledger across the portfolio.
+          </p>
+        </div>
+      </header>
+
+      {isAdmin && (
+        <div role="tablist" aria-label="Finance sections" className="flex gap-6 border-b">
+          {TABS.map((t) => {
+            const active = (showMoney ? "money" : "rent") === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                id={`finance-tab-${t.key}`}
+                aria-selected={active}
+                aria-controls="finance-tabpanel"
+                onClick={() => setTab(t.key)}
+                className={cn(
+                  "-mb-px border-b-2 px-0.5 pb-2.5 text-sm font-medium outline-none transition-colors focus-visible:text-foreground focus-visible:underline",
+                  active
+                    ? "border-brand-blue text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {isAdmin ? (
+        <div
+          role="tabpanel"
+          id="finance-tabpanel"
+          aria-labelledby={`finance-tab-${showMoney ? "money" : "rent"}`}
+          className="space-y-6"
+        >
+          {showMoney ? <MoneyInOut /> : <RentTab />}
+        </div>
+      ) : (
+        <RentTab />
+      )}
+    </div>
+  );
+}
+
+/** The collection and coverage screen: unchanged, now the first tab. */
+function RentTab() {
   const { totals } = usePortfolio();
   const { records, loading } = usePortfolioFinance();
   const { openTenant } = useNav();
@@ -121,18 +198,7 @@ export function Finance() {
   };
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
-            <span className="text-brand-gradient">Finance</span>
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Collection performance and the coverage ledger across the portfolio.
-          </p>
-        </div>
-      </header>
-
+    <>
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard
           featured
@@ -334,6 +400,6 @@ export function Finance() {
           </TableBody>
         </Table>
       </Panel>
-    </div>
+    </>
   );
 }

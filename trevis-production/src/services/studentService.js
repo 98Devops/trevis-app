@@ -62,13 +62,26 @@ export async function updateStudent(id, updates) {
   return { data, error: null, rebuildError };
 }
 
-export async function removeStudent(id) {
+/**
+ * Vacate a tenant.
+ *
+ * @param {string} id
+ * @param {string|null} [leftOn] the day the tenant actually left ('YYYY-MM-DD').
+ *   Omitted → today, which is what every caller did before the leaving date
+ *   became settable. A future date is refused: a tenant cannot have left yet.
+ */
+export async function removeStudent(id, leftOn = null) {
   if (!isConfigured) return { data: null, error: { message: 'Not configured' } };
+  // Local calendar day, not UTC — toISOString() stamps yesterday when vacating
+  // between midnight and 02:00 CAT.
+  const today = toLocalISO(new Date());
+  if (leftOn != null) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(leftOn))) return { data: null, error: { message: 'The leaving date is not a valid date.' } };
+    if (leftOn > today) return { data: null, error: { message: 'The leaving date cannot be in the future.' } };
+  }
   const { data, error } = await supabase
     .from('students')
-    // Local calendar day, not UTC — toISOString() stamps yesterday when vacating
-    // between midnight and 02:00 CAT.
-    .update({ check_out_date: toLocalISO(new Date()), status: 'VACATED' })
+    .update({ check_out_date: leftOn || today, status: 'VACATED' })
     .eq('id', id)
     .select()
     .single();

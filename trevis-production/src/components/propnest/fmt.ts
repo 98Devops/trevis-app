@@ -1,6 +1,20 @@
 export const money = (n: number) =>
   "$" + Math.round(n).toLocaleString();
 
+/**
+ * Money to the cent when there are cents ($13.33), whole dollars otherwise
+ * ($6,035). For refunds and costs, where rounding to the dollar would make a
+ * row stop adding up. Negative amounts read "-$120".
+ */
+export const moneyExact = (n: number) => {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  const abs = Math.abs(v);
+  const body = Number.isInteger(abs)
+    ? abs.toLocaleString("en-US")
+    : abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (v < 0 ? "-$" : "$") + body;
+};
+
 export const moneyCompact = (n: number) => {
   if (Math.abs(n) >= 1_000_000) return "$" + (n / 1_000_000).toFixed(1) + "M";
   if (Math.abs(n) >= 1_000) return "$" + (n / 1_000).toFixed(1) + "k";
