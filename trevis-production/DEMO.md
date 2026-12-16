@@ -18,7 +18,8 @@ instead of a database, it carries its data inside the page.
 
 A copy of a real portfolio's numbers on the snapshot date: rooms, rents, every
 payment's amount and date, coverage and statuses. No identity comes with it —
-tenant names are invented, property names are replaced, and phone numbers, ID
+tenant names are invented, properties are named after Harare suburbs (Avondale,
+Borrowdale, Greystone Park, Mount Pleasant), and phone numbers, ID
 numbers, notes and receipt numbers are never exported in the first place.
 
 The amounts are real. Anyone shown the demo sees that portfolio's true monthly

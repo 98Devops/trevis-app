@@ -14,10 +14,10 @@ export const T = {
   purple:"#A78BFA", purpleDim:"#A78BFA22",
   rose:"#FB7185", roseDim:"#FB718522",
   prop: {
-    "Maple Court":  { accent:"#2F7DE9", dim:"#2F7DE918" },
-    "Oakwood House": { accent:"#7C5CF0", dim:"#7C5CF018" },
-    "Birchgate":    { accent:"#BF3FD0", dim:"#BF3FD018" },
-    "Cedar Lodge":  { accent:"#0E9A8A", dim:"#0E9A8A18" },
+    "Greystone Park": { accent:"#2F7DE9", dim:"#2F7DE918" },
+    "Mount Pleasant": { accent:"#7C5CF0", dim:"#7C5CF018" },
+    "Avondale":       { accent:"#BF3FD0", dim:"#BF3FD018" },
+    "Borrowdale":     { accent:"#0E9A8A", dim:"#0E9A8A18" },
   }
 };
 export const font = "'Sora','IBM Plex Mono',sans-serif";
@@ -342,7 +342,7 @@ export function buildProps(rawProperties) {
     // CURRENT tenants owe. `collected` itself is all money received this month.
     const collectionRate = expected > 0 ? Math.round((collected / expected) * 100) : 0;
     return {
-      id: prop.id, name: prop.name, location: prop.location || 'Riverside', color: ac.accent, rooms,
+      id: prop.id, name: prop.name, location: prop.location || 'Harare', color: ac.accent, rooms,
       collected: collected + collectedFormer, collectedFormer, collectionRate,
       expected, students: studentCount, overdue, totalBeds, vacantBeds, formerTenants
     };

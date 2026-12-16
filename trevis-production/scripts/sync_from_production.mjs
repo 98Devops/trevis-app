@@ -90,13 +90,18 @@ const SCRUBS = {
       find: /prop: \{[\s\S]*?\r?\n {2}\}\r?\n\};/,
       replace: [
         'prop: {',
-        '    "Maple Court":  { accent:"#2F7DE9", dim:"#2F7DE918" },',
-        '    "Oakwood House": { accent:"#7C5CF0", dim:"#7C5CF018" },',
-        '    "Birchgate":    { accent:"#BF3FD0", dim:"#BF3FD018" },',
-        '    "Cedar Lodge":  { accent:"#0E9A8A", dim:"#0E9A8A18" },',
+        '    "Greystone Park": { accent:"#2F7DE9", dim:"#2F7DE918" },',
+        '    "Mount Pleasant": { accent:"#7C5CF0", dim:"#7C5CF018" },',
+        '    "Avondale":       { accent:"#BF3FD0", dim:"#BF3FD018" },',
+        '    "Borrowdale":     { accent:"#0E9A8A", dim:"#0E9A8A18" },',
         '  }',
         '};',
       ].join('\n'),
+    },
+    {
+      why: 'area shown for a house with no location set',
+      find: /prop\.location \|\| '[^']*'/,
+      replace: "prop.location || 'Harare'",
     },
   ],
 };

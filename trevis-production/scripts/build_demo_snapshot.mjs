@@ -8,7 +8,7 @@
  *
  * The raw export never contains a name, phone number, ID number, note or
  * property name — those columns are not selected when it is produced. This
- * script adds made-up tenant names and neutral property names.
+ * script adds made-up tenant names, and names each property after a Harare suburb.
  *
  * ── RAW FORMAT (one section per line; dates are days since 2020-01-01) ──
  *   D=YYYY-MM-DD                       the day the export was taken ("today" in the demo)
@@ -54,19 +54,21 @@ const LAST = [
 ];
 const fakeName = (i) => `${FIRST[(i * 7 + 11) % FIRST.length]} ${LAST[(i * 5 + 3) % LAST.length]}`;
 
+// Houses are named after Harare suburbs, so local owners recognise them. The
+// export uses the first four; the rest are spares for a bigger portfolio.
 // Each demo house has its own colour. They are the demo's, not the client's: a
 // set that is none of the status colours (green, amber, orange, red) and reads
 // on both light and dark glass. Keep them in step with the table the sync
 // script writes into src/parts/p2_helpers.jsx.
 const PROPERTIES = [
-  { name: 'Maple Court', location: 'North Campus', colour: '#2F7DE9' },
-  { name: 'Oakwood House', location: 'Town Centre', colour: '#7C5CF0' },
-  { name: 'Birchgate', location: 'Riverside', colour: '#BF3FD0' },
-  { name: 'Cedar Lodge', location: 'Hillside', colour: '#0E9A8A' },
-  { name: 'Elm Court', location: 'Riverside', colour: '#4F5BD5' },
-  { name: 'Willow House', location: 'Town Centre', colour: '#0B8FB3' },
-  { name: 'Northgate', location: 'North Campus', colour: '#9B4DCA' },
-  { name: 'Ashdown', location: 'Hillside', colour: '#3D8F6B' },
+  { name: 'Greystone Park', location: 'Harare', colour: '#2F7DE9' },
+  { name: 'Mount Pleasant', location: 'Harare', colour: '#7C5CF0' },
+  { name: 'Avondale', location: 'Harare', colour: '#BF3FD0' },
+  { name: 'Borrowdale', location: 'Harare', colour: '#0E9A8A' },
+  { name: 'Highlands', location: 'Harare', colour: '#4F5BD5' },
+  { name: 'Belvedere', location: 'Harare', colour: '#0B8FB3' },
+  { name: 'Marlborough', location: 'Harare', colour: '#9B4DCA' },
+  { name: 'Hatfield', location: 'Harare', colour: '#3D8F6B' },
 ];
 
 export const DEMO_USER_ID = '90000000-0000-4000-8000-000000000001';
